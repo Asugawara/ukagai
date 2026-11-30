@@ -572,12 +572,14 @@ function shortRef(code, r, doc) {
   if (r.line && doc?.id && !isPlanId(doc.id) && doc.session?.cwd && !code.closest("h1, h2, h3, h4, h5, h6, summary, a, button")) {
     const label = t("src_show", { path: text });
     code.after(el("button", { type: "button", class: "fr-toggle", tabindex: "-1", "aria-expanded": "false", "aria-label": label, title: label, "data-decision": doc.id, "data-path": r.path, "data-line": String(r.line), "data-end": r.end ? String(r.end) : null, "data-ref": text }, chevron()));
+  } else if (isMdRef(r) && doc?.id && !doc.noMdPeek && !code.closest("h1, h2, h3, h4, h5, h6, summary, a, button")) {
+    code.after(mdPeekButton(r.path, doc));
   }
 }
 
 document.addEventListener("click", (e) => {
   const btn = e.target instanceof Element ? e.target.closest(".fr-toggle") : null;
-  if (btn) toggleSource(btn);
+  if (btn) (btn.dataset.md ? toggleMarkdown(btn) : toggleSource(btn));
 });
 
 // The chevron of the ▸ button, drawn (not a font glyph, which comes out tiny); CSS turns it down when the snippet is open
@@ -615,6 +617,109 @@ async function toggleSource(btn) {
   } catch {
     if (openSnips.get(btn) === snip) { snip.classList.add("missing"); snip.textContent = t("src_missing"); }
   }
+}
+
+// ---- A Markdown file referenced from a footnote (or text): a folded box under it (docs/spec/markdown.md 2.12) ----
+
+const isMdRef = (r) => !r.line && /\.md$/i.test(r.path);
+const mdPeekButton = (path, doc) => {
+  const label = t("md_show", { path });
+  return el("button", { type: "button", class: "fr-toggle", tabindex: "-1", "aria-expanded": "false", "aria-label": label, title: label, "data-decision": doc.id, "data-md": path }, chevron());
+};
+// One fetch per file of a document (the closed footnote row and the opened box share it): the text, or null when it cannot be read
+const mdFiles = new Map();
+function fetchMd(path, doc) {
+  const url = imageUrl(path, doc);
+  if (!url) return Promise.resolve(null);
+  const key = `${doc.id}|${path}`;
+  let p = mdFiles.get(key);
+  if (!p) mdFiles.set(key, (p = fetch(url, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null), () => null)));
+  return p;
+}
+// The first ATX heading outside code fences (else the first non-empty line), clipped, and the number of lines
+function mdSummary(text) {
+  let fence = "";
+  let heading = "";
+  let first = "";
+  for (const ln of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(ln);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = ""; continue; }
+    if (fence) continue;
+    const h = /^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(ln);
+    if (h) { heading = h[1]; break; }
+    if (!first && ln.trim()) first = ln.trim();
+  }
+  const clipped = (heading || first).slice(0, 80);
+  const lines = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
+  return { heading: clipped, lines };
+}
+// Relative image / HTML paths of a Markdown file mean "next to that file": made explicit before they reach imageUrl (the server's root checks still apply)
+function mdRelativeImages(md, path) {
+  const dir = path.slice(0, path.lastIndexOf("/") + 1);
+  const join = (rel) => {
+    const out = dir.split("/").filter(Boolean);
+    for (const seg of rel.split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg === "..") { if (out.length && out.at(-1) !== "..") out.pop(); else if (!dir.startsWith("/")) out.push(".."); } else out.push(seg);
+    }
+    return (dir.startsWith("/") ? "/" : "") + out.join("/");
+  };
+  let fence = "";
+  return md.replace(/\r\n?/g, "\n").split("\n").map((ln) => {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(ln);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = ""; return ln; }
+    if (fence) return ln;
+    return ln.replace(/(!\[[^\]]*\]\(\s*)([^)\s]+)/g, (m, a, u) => (/^(?:[a-z][a-z0-9+.-]*:|\/|#|~)/i.test(u) ? m : a + join(u)));
+  }).join("\n");
+}
+// Bare `/…/x.md` and `~/…/x.md` in a footnote definition become code, so they are handled like a path in backticks
+function wrapMdPaths(text) {
+  return text.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? part : part.replace(/(^|[\s（])((?:~\/|\/)(?:[\w@.+-]+\/)*[\w@+-][\w@.+-]*\.md)(?![\w/.@+-])/g, "$1`$2`"))).join("");
+}
+
+const openPeeks = new WeakMap(); // button -> the box it opened
+async function toggleMarkdown(btn) {
+  const open = openPeeks.get(btn);
+  if (open) {
+    open.remove();
+    openPeeks.delete(btn);
+    btn.setAttribute("aria-expanded", "false");
+    return;
+  }
+  const path = btn.dataset.md ?? "";
+  const doc = { id: btn.dataset.decision ?? "", noMdPeek: true }; // one level: no further › on a .md reference inside the box
+  const box = el("div", { class: "md-peek", role: "group", "aria-label": path, text: t("src_loading") });
+  const fnRow = btn.closest(".fn-def");
+  if (fnRow) fnRow.after(box);
+  else {
+    const host = btn.closest("p, li, td, th, dd");
+    if (!host) btn.parentElement.after(box); else if (host.tagName === "P") host.after(box); else host.append(box);
+  }
+  openPeeks.set(btn, box);
+  btn.setAttribute("aria-expanded", "true");
+  const text = await fetchMd(path, doc);
+  if (openPeeks.get(btn) !== box) return;
+  if (text === null) { box.classList.add("missing"); box.textContent = t("md_missing"); return; }
+  const body = el("div", { class: "md-peek-body md" });
+  const full = el("button", { type: "button", class: "md-peek-btn", text: t("frame_full"), onclick: () => openMdFull(path, body, btn) });
+  const close = el("button", { type: "button", class: "md-peek-btn", text: t("frame_close"), onclick: () => { toggleMarkdown(btn); btn.focus({ preventScroll: true }); } });
+  box.replaceChildren(el("div", { class: "md-peek-bar" }, el("span", { class: "md-peek-path", title: path, text: path }), full, close), body);
+  setMarkdown(body, mdRelativeImages(text, path), doc);
+  const fade = () => box.classList.toggle("overflows", body.scrollHeight - body.scrollTop - body.clientHeight > 2);
+  body.addEventListener("scroll", fade, { passive: true });
+  if (window.ResizeObserver) new ResizeObserver(fade).observe(body);
+  fade();
+  await enhance(body).catch(() => {}); // Mermaid, highlighting
+  fade();
+}
+
+// The rendered file at a readable width in the shared overlay (Esc closes it)
+function openMdFull(path, body, opener) {
+  opener.focus({ preventScroll: true });
+  const copy = body.cloneNode(true);
+  copy.classList.add("mdfull-body");
+  const head = el("div", { class: "frame-bar" }, el("span", { class: "frame-title", title: path, text: path }), el("button", { class: "frame-btn", type: "button", text: t("frame_close"), onclick: closeOverlay }));
+  openOverlay("mdfull", path, copy, { head });
 }
 
 // The head row (muted folder, bold file name, the lines) and the numbered lines; the referenced ones are marked. Text only
@@ -2461,7 +2566,7 @@ const COMMENTS_MAX = 30;
 const INSTRUCTION_BUDGET = 4000; // the server's limit on the text it composes (existing text + comment block)
 const CMT_PREFIX = "ukagai.comments.";
 const CMT_TTL_MS = 7 * 24 * 3600 * 1000;
-const CMT_SKIP = "button, svg, script, style, textarea, input, select, .cmt-layer, .ver-bar, .ps-mark, .ps-upd, .ps-meta, .plan-crumb";
+const CMT_SKIP = "button, svg, script, style, textarea, input, select, .cmt-layer, .ver-bar, .ps-mark, .ps-upd, .ps-meta, .plan-crumb, .md-peek";
 const CMT_BLOCK = "p, li, h1, h2, h3, h4, h5, h6, td, th, tr, pre, summary, blockquote, div, dt, dd, figcaption";
 const CMT_HEAD = "h1, h2, h3, h4, h5, h6, details.plan-sec > summary, details.plan-sub > summary";
 
@@ -2857,6 +2962,7 @@ function commentFromSelection() {
   const root = $("background");
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return false;
   for (const x of root.querySelectorAll("svg, button, input, textarea, select")) if (!x.closest(".cmt-layer") && range.intersectsNode(x)) return false;
+  for (const x of root.querySelectorAll(".md-peek")) if (range.intersectsNode(x)) return false; // a file shown in a folded box is not part of the explanation
   const idx = textIndex(root);
   const span = spanOfRange(idx, range);
   if (!span) return false;
@@ -3596,7 +3702,7 @@ function softHyphens(root) {
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const escAttr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const SKIP_RICH = "pre, svg, .term, .term-undef, .optref, .fn, .fn-n, button, .risk-bad, .risk-undo, .num, .cbadge, .src-snip";
+const SKIP_RICH = "pre, svg, .term, .term-undef, .optref, .fn, .fn-n, button, .risk-bad, .risk-undo, .num, .cbadge, .src-snip, .md-peek";
 
 // Wrap every match of the global regex `re` in text nodes under root; make(m) returns the node to put in, or null to leave the text
 function wrapText(root, re, make, skip = SKIP_RICH) {
@@ -3688,7 +3794,7 @@ function extractFootnotes(md) {
   for (const line of md.split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
     const d = !fence && /^\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line);
-    if (d) defs.set(d[1], d[2]);
+    if (d) defs.set(d[1], wrapMdPaths(d[2]));
     else kept.push(line);
   }
   if (!defs.size && !/\[\^[^\]\s]+\]/.test(md)) return { md, defs };
@@ -3702,12 +3808,31 @@ function extractFootnotes(md) {
   return { md: out.join("\n"), defs };
 }
 
-function footnoteDefs(defs) {
+function footnoteDefs(defs, doc, root) {
   const box = el("div", { class: "fn-defs" });
   for (const [id, text] of defs) {
     const body = el("span", { class: "fn-text" });
     body.innerHTML = sanitize(window.marked.parseInline(text, { async: false }));
     documentImages(body);
+    // A Markdown file named in the footnote: a button that unfolds it, and (closed) its first heading and line count
+    if (doc?.id && !doc.noMdPeek) {
+      for (const code of body.querySelectorAll("code")) {
+        const r = code.closest("a, button") ? null : fileRefParts(code.textContent ?? "");
+        if (!r || !isMdRef(r)) continue;
+        code.classList.add("cbadge", "fileref", "md-ref");
+        code.tabIndex = 0;
+        shortRef(code, r, { ...doc, noMdPeek: true }); // the short chip only; the button is added just below
+        const meta = el("span", { class: "fn-md-meta" });
+        code.after(mdPeekButton(r.path, doc), meta);
+        fetchMd(r.path, doc).then((md) => {
+          if (md === null) return;
+          const s = mdSummary(md);
+          meta.textContent = [s.heading, count("md_lines", s.lines)].filter(Boolean).join(" · ");
+          const tip = `${r.base} — ${s.heading || count("md_lines", s.lines)}`;
+          for (const sup of [root, document].flatMap((x) => (x ? [...x.querySelectorAll("sup.fn")] : []))) if (sup.dataset.fn === id) sup.setAttribute("data-def", tip);
+        });
+      }
+    }
     box.append(el("div", { class: "fn-def", "data-fn": id }, el("sup", { class: "fn-n", text: id }), body));
   }
   return box;
@@ -4347,14 +4472,14 @@ function buildModel(d) {
       // Footnote definitions go under What I checked (or at the end); path:line and `cmd` there become copyable badges
       const checkedSec = findSection(secs, SECTION.checked);
       if (fn.defs.size) {
-        const defs = footnoteDefs(fn.defs);
+        const defs = footnoteDefs(fn.defs, d, left);
         const at = checkedSec ? checkedSec.nodes.findLast((n) => n.parentElement === left) : null;
         if (at) at.after(defs); else left.append(defs);
       }
       if (checkedSec) {
         const hosts = [...checkedSec.nodes, ...left.querySelectorAll(".fn-defs")];
         for (const n of hosts) {
-          for (const c of n.querySelectorAll?.("code") ?? []) if (!c.closest("pre")) { c.classList.add("cbadge"); c.classList.remove("fileref", "short"); c.tabIndex = 0; } // evidence paths stay unboxed and whole (the button next to one stays)
+          for (const c of n.querySelectorAll?.("code") ?? []) if (!c.closest("pre")) { c.classList.add("cbadge"); if (!c.classList.contains("md-ref")) c.classList.remove("fileref", "short"); c.tabIndex = 0; } // evidence paths stay unboxed and whole (the button next to one stays); .md references stay short chips
         }
       }
       // Decorate: option colors in the text, terms, risk words (cells are handled when the cards are built), numbers with units

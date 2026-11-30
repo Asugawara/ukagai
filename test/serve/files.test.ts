@@ -371,3 +371,27 @@ test("a plan document's relative path also resolves against the session's <scrat
   assert.equal((await e.fileOf(standalone, "own.png")).status, 200); // its own dir is the root
   assert.equal((await e.fileOf(standalone, "shot.png")).status, 404);
 });
+
+test("a Markdown file is served raw as text/markdown from the same roots; outside the roots and over 1 MB are 404", async () => {
+  const e = await env();
+  const md = "# Report\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+  put(join(e.scratch, "bl", "reports", "bench.md"), md);
+  put(join(e.scratch, "ukagai", "rel.md"), "# Rel\n");
+  const outside = put(join(tmp(), "secret.md"), "# no\n");
+  put(join(e.scratch, "ukagai", "big.md"), Buffer.alloc(1024 * 1024 + 1, "a"));
+  put(join(e.scratch, "ukagai", "edge.md"), Buffer.alloc(1024 * 1024, "a"));
+
+  const r = await e.file(join(e.scratch, "bl", "reports", "bench.md"));
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(r.headers.get("cache-control"), "private, no-cache");
+  assert.equal(r.headers.get("content-security-policy"), ERROR_CSP);
+  assert.equal(await r.text(), md); // raw: no HTML rewrite, no frame helper
+  assert.equal((await e.file("rel.md")).status, 200); // relative to the document dir, like an image
+  assert.equal((await e.file("edge.md")).status, 200);
+  assert.equal((await e.file("big.md")).status, 404);
+  assert.equal((await e.file(outside)).status, 404);
+  assert.equal((await e.file(join(e.home, "x.md"))).status, 404);
+  assert.equal((await e.file(join(e.scratch, "bl", "reports", "bench.md"), false)).status, 401);
+});

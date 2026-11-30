@@ -587,6 +587,20 @@ html:has(> body.settings-page) { scrollbar-gutter: stable; }
 .md .fr-toggle[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-bg); }
 .md .src-snip { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); overflow: hidden; font-size: 12px; }
 .md .src-snip.missing { padding: 6px 10px; }
+/* A Markdown file unfolded under a footnote: scrolls inside (18em), a fade at the bottom only while there is more below */
+.fn-md-meta { margin-left: 6px; color: var(--fg); font-size: 12px; }
+.md-peek { position: relative; margin: 4px 0 10px 22px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; font-size: 12px; }
+.md-peek.missing { padding: 6px 10px; background: var(--code); }
+.md-peek-bar { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-bottom: 1px solid var(--line); background: var(--code); }
+.md-peek-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font: 11px/20px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.md-peek-btn { flex: none; font: inherit; font-size: 12px; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; cursor: pointer; }
+.md-peek-btn:hover, .md-peek-btn:focus-visible { border-color: var(--accent); background: var(--accent-bg); }
+.md-peek-body { max-height: 18em; overflow: auto; padding: 6px 12px; }
+.md-peek-body :is(h1, h2, h3, h4, h5, h6) { font-size: 13px; margin: 8px 0 4px; }
+.md-peek.overflows::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.2em; pointer-events: none; background: linear-gradient(transparent, var(--panel)); }
+.overlay-card.mdfull { width: min(860px, 100%); padding: 0; }
+.overlay-card.mdfull .frame-bar { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.overlay-card.mdfull .mdfull-body { padding: 12px 20px 20px; font-size: 14px; }
 .md .src-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; padding: 4px 10px; border-bottom: 1px solid var(--line); font: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .md .src-path { overflow-wrap: anywhere; }
 .md .src-head b { font-weight: 700; }
