@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/Asugawara/ukagai/compare/v0.15.0...v0.16.0) (2026-11-30)
+
+
+### Features
+
+* open Markdown files referenced from footnotes in the GUI ([8b6dbc0](https://github.com/Asugawara/ukagai/commit/8b6dbc06231e46e713c9da907778dc67a6206351))
+
 ## [0.15.0](https://github.com/Asugawara/ukagai/compare/v0.14.1...v0.15.0) (2026-11-25)
 
 
