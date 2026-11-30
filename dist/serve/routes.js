@@ -9,7 +9,7 @@ import { AnswerRequest, AsideRequest, DEFAULT_SETTINGS, CheckpointRequest, AckRe
 import { VERSION } from "../version.js";
 import { collectGuarded } from "./context.js";
 import { collectHistory } from "./history.js";
-import { FILE_TYPES, FRAME_CSP, FRAME_POLICY, TAB_CSP, validFileTag, documentDir, isHtmlFile, resolveDocumentFile, rewriteHtml } from "./files.js";
+import { FILE_TYPES, FRAME_CSP, FRAME_POLICY, TAB_CSP, validFileTag, documentDir, isHtmlFile, isMarkdownFile, resolveDocumentFile, rewriteHtml } from "./files.js";
 import { injectFrameHelper } from "./frame-helper.js";
 import { readSource } from "./source.js";
 import { PlanError, listPlans, planFingerprint, planSummary, readPlan } from "./plans.js";
@@ -321,6 +321,9 @@ export function createApp(deps) {
                 const page = rewriteHtml(body.toString("utf8"), dirname(file), whoOf(c), tab);
                 return c.body(tab ? page : injectFrameHelper(page), 200, headers);
             }
+            // Markdown is raw text for the GUI to render itself; the policy keeps a direct visit inert
+            if (isMarkdownFile(file))
+                headers["Content-Security-Policy"] = "sandbox; default-src 'none'; base-uri 'none'";
             return c.body(new Uint8Array(body), 200, headers);
         }
         catch {
