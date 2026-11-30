@@ -9,6 +9,8 @@ import { FRAME_HELPER } from "./frame-helper.js";
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** Largest HTML page that is served (it is read into memory to rewrite its relative URLs) */
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
+/** Largest Markdown file that is served (shown raw in a folded box under a footnote) */
+export const MAX_MD_BYTES = 1024 * 1024;
 
 export const FILE_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -18,7 +20,10 @@ export const FILE_TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
 };
+
+export const isMarkdownFile = (f: string): boolean => extname(f).toLowerCase() === ".md";
 
 export const isHtmlFile = (f: string): boolean => FILE_TYPES[extname(f).toLowerCase()]?.startsWith("text/html") ?? false;
 
@@ -39,7 +44,7 @@ const SCRATCHPAD = /^claude-[^/]+\/(?:[^/]+\/)*scratchpad\//;
 const usable = (f: string): boolean => {
   try {
     const st = statSync(f);
-    return st.isFile() && st.size <= (isHtmlFile(f) ? MAX_HTML_BYTES : MAX_FILE_BYTES);
+    return st.isFile() && st.size <= (isHtmlFile(f) ? MAX_HTML_BYTES : isMarkdownFile(f) ? MAX_MD_BYTES : MAX_FILE_BYTES);
   } catch {
     return false;
   }
