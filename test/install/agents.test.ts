@@ -7,6 +7,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { shellSplit } from "../../src/settings/agents.js";
+import { useExistingCli } from "./existing-cli.js";
 
 const CLI = resolve("src/cli.ts");
 const TSX = import.meta.resolve("tsx");
@@ -358,6 +359,7 @@ test("doctor without arguments: Claude Code registered, codex on PATH: no Codex 
   await markClaude(e);
   await stub(e, "codex");
   assert.equal((await ukagai(e, ["install", "--claude", ...e.flags])).code, 0);
+  await useExistingCli(claudeSettings(e));
   const r = await ukagai(e, ["doctor", ...e.flags], withBin(e));
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /codex/i);

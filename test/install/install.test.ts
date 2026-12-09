@@ -9,6 +9,7 @@ import { symlink, chmod, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { SKILL_DIR } from "../../src/settings/target.js";
 import { missingSkillFiles } from "../../src/skill/files.js";
+import { useExistingCli } from "./existing-cli.js";
 
 const CLI = resolve("src/cli.ts");
 const TSX = import.meta.resolve("tsx");
@@ -235,6 +236,7 @@ test("broken JSON is not rewritten and exits 1", async () => {
 test("doctor: installed, server never started -> ○ \"not started yet\", no problems, exit 0", async () => {
   const e = await setup();
   await ukagai(e, ["install", "--settings", e.settings]);
+  await useExistingCli(e.settings);
   const r = await ukagai(e, ["doctor", "--settings", e.settings, "--server", "http://127.0.0.1:1", "--data-dir", join(e.dir, "data")]);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /○ +hook PreToolUse/);
@@ -249,6 +251,7 @@ test("doctor: installed, server never started -> ○ \"not started yet\", no pro
 test("doctor: the token exists but no server answers -> server × with the start hint, exit 1", async () => {
   const e = await setup();
   await ukagai(e, ["install", "--settings", e.settings]);
+  await useExistingCli(e.settings);
   const data = join(e.dir, "data");
   await mkdir(data);
   await writeFile(join(data, "token"), "t");
@@ -405,6 +408,7 @@ test("doctor --skill: detects whether the skill exists", async () => {
 test("doctor: a saved custom skill version is reported, and 'the default changed' once the base differs (no failure either way)", async () => {
   const e = await setup();
   await ukagai(e, ["install", "--settings", e.settings]);
+  await useExistingCli(e.settings);
   const data = join(e.dir, "data");
   const args = ["doctor", "--settings", e.settings, "--server", "http://127.0.0.1:1", "--data-dir", data];
   assert.doesNotMatch((await ukagai(e, args)).out, /skill \(your version\)/);
