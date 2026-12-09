@@ -299,10 +299,16 @@ test("streaming: aside.updated carries the growing answer and the trace, then th
   assert.ok(events.length >= 3, `got ${events.length} events`);
   assert.equal(events[0]!.entry.status, "running");
   assert.equal(events[0]!.session_id, "s1");
-  const mid = events.find((ev) => ev.entry.status === "running" && ev.entry.answer.length > 0);
-  assert.ok(mid, "a progress event with part of the answer");
-  assert.ok(mid.entry.answer.startsWith("Hel"));
-  assert.deepEqual(mid.entry.trace, [{ kind: "read", label: "/w/x.ts" }]);
+  // Progress events are throttled and the child's lines may arrive in separate chunks, so an early event can hold
+  // "Hel" with no trace yet. Assert on the states, not on which event carries them first.
+  const running = events.filter((ev) => ev.entry.status === "running");
+  const part = running.find((ev) => ev.entry.answer.length > 0);
+  assert.ok(part, "a progress event with part of the answer");
+  assert.ok(part.entry.answer.startsWith("Hel"));
+  const traced = events.find((ev) => ev.entry.trace.length > 0);
+  assert.ok(traced, "an event carrying the trace");
+  assert.deepEqual(traced.entry.trace, [{ kind: "read", label: "/w/x.ts" }]);
+  for (const ev of events.slice(events.indexOf(traced))) assert.deepEqual(ev.entry.trace, [{ kind: "read", label: "/w/x.ts" }]);
   const last = events.at(-1)!.entry;
   assert.equal(last.status, "done");
   assert.equal(last.answer, "Hello");
