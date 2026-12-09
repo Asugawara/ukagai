@@ -535,6 +535,8 @@ test("the interrupted turn completing after the stop turn completed arms nothing
   const seeded = idleCheckpoint(env);
   await api(env, `/api/decisions/${seeded.id}/answer`, { kind: "stop" });
   await until(() => env.fake.methods("turn/start")[0], "turn/start");
+  // the bridge learns the stop turn's id from the turn/start reply: events of that turn must not overtake it
+  await until(() => env.h.store.get(seeded.id)!.response?.delivered_at, "delivered");
   env.fake.started("sent-1");
   env.fake.message("sent-1", "Status.");
   env.fake.completed("sent-1");

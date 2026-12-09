@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { CODEX_DELAY_MAX_S, CODEX_DELAY_MIN_S, DEFAULT_SETTINGS, INSTRUCTION_PRESETS_MAX, INSTRUCTION_PRESET_MAX_CHARS, type Settings } from "../contract.js";
+import { isAbsolute } from "node:path";
+import { CODEX_DELAY_MAX_S, CODEX_DELAY_MIN_S, DEFAULT_SETTINGS, INSTRUCTION_PRESETS_MAX, INSTRUCTION_PRESET_MAX_CHARS, READ_DIRS_MAX, type Settings } from "../contract.js";
 
 /** Languages the GUI / TUI can display. Agent-facing text (hook messages, skill) is always English. */
 export const LANGS = ["en", "ja"] as const;
@@ -38,6 +39,12 @@ function presets(v: unknown): string[] {
     .slice(0, INSTRUCTION_PRESETS_MAX);
 }
 
+/** Read folders from anything: absolute path strings only, duplicates dropped, capped (GET /api/files checks each folder again when it reads) */
+function readDirs(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((x): x is string => typeof x === "string" && x !== "" && !x.includes("\0") && isAbsolute(x)))].slice(0, READ_DIRS_MAX);
+}
+
 /** A settings object from anything: every unknown or malformed field falls back to its default (never throws) */
 export function normalizeConfig(rawIn: unknown): UkagaiConfig {
   const raw = obj(rawIn);
@@ -60,6 +67,7 @@ export function normalizeConfig(rawIn: unknown): UkagaiConfig {
       title_badge: bool(obj(raw.notify).title_badge, d.notify.title_badge),
     },
     claude: { message_delivery: bool(obj(raw.claude).message_delivery, d.claude.message_delivery) },
+    files: { dirs: readDirs(obj(raw.files).dirs) },
   };
 }
 

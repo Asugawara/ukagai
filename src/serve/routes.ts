@@ -39,7 +39,8 @@ import type { GuiOpener } from "./gui-open.js";
 import type { SseHub } from "./sse.js";
 import { collectGuarded } from "./context.js";
 import { collectHistory } from "./history.js";
-import { FILE_TYPES, FRAME_CSP, FRAME_POLICY, TAB_CSP, validFileTag, documentDir, isHtmlFile, isMarkdownFile, resolveDocumentFile, rewriteHtml, type DocumentScope } from "./files.js";
+import { FILE_TYPES, FRAME_CSP, FRAME_POLICY, TAB_CSP, validFileTag, documentDir, isHtmlFile, isMarkdownFile, outsideFolder, resolveDocumentFile, rewriteHtml, type DocumentScope } from "./files.js";
+import { listDirs, normalizeReadDirs } from "./dirs.js";
 import { injectFrameHelper } from "./frame-helper.js";
 import { readSource } from "./source.js";
 import { PlanError, listPlans, planFingerprint, planSummary, readPlan } from "./plans.js";
@@ -303,7 +304,24 @@ export function createApp(deps: AppDeps): Hono {
 
   app.put("/api/settings", auth("any"), jsonOnly, async (c) => {
     if (!deps.settings) return c.json({ error: "settings unavailable" }, 503);
-    let next = await parse(c, Settings);
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      throw new HttpError(400, "invalid JSON");
+    }
+    const r = Settings.safeParse(raw);
+    if (!r.success) throw new HttpError(400, "invalid request", r.error.issues);
+    let next = r.data;
+    // `files` (Read access) widens what documents may read: a body without it (an older GUI tab, a hook) keeps the current value; a change comes from the GUI only, checked and normalised
+    const current = deps.settings.get().files;
+    if (!(raw !== null && typeof raw === "object" && "files" in raw)) next = { ...next, files: current };
+    else if (JSON.stringify(next.files) !== JSON.stringify(current)) {
+      if (!cookieOnly(c)) return c.json({ error: "files can only be changed from the GUI" }, 403);
+      const dirs = normalizeReadDirs(next.files.dirs, deps.home, deps.dataDir, current.dirs);
+      if (!dirs.ok) return c.json({ error: "invalid folder", path: dirs.path, reason: dirs.reason }, 400);
+      next = { ...next, files: { dirs: dirs.dirs } };
+    }
     // `install` creates config.json (language from the locale) only when it is missing, which can happen while serve runs: a PUT that does not change the language keeps the file's
     if (next.lang === deps.settings.get().lang) next = { ...next, lang: await deps.settings.fileLang() };
     await deps.settings.update(next);
@@ -357,6 +375,7 @@ export function createApp(deps: AppDeps): Hono {
     const written = c.req.query("path") ?? "";
     const decisionId = c.req.query("decision");
     const planName = c.req.query("plan");
+    const files = deps.settings?.get().files ?? DEFAULT_SETTINGS.files;
     let scope: DocumentScope | undefined;
     if (decisionId !== undefined) {
       const d = store.get(decisionId);
@@ -364,13 +383,22 @@ export function createApp(deps: AppDeps): Hono {
       // a plan document's relative paths also try the session's <scratchpad>/ukagai after the plans dir (the plan cannot sit next to its mockups)
       const sp = d?.session.scratchpad_dir;
       const fallbackDirs = sp ? [join(sp, "ukagai")] : undefined;
-      if (p) scope = p.endsWith(PLAN_BLOCK_SUFFIX) ? { baseDir: documentDir(p), fallbackDirs } : { baseDir: documentDir(p), root: documentDir(p) };
-      else if (d?.kind === "approve_plan" && d.plan_name) scope = { baseDir: plansDir(deps.home), fallbackDirs }; // plan_name is set only for a plan file inside the plans dir
-    } else if (planName !== undefined && isPlanFile(planName)) scope = { baseDir: plansDir(deps.home) };
+      // Read access (Settings): the added folders, and the session's cwd and repository root whenever the session has a cwd
+      const extra = { dirs: files.dirs, ...(d?.session.cwd ? { cwd: d.session.cwd } : {}) };
+      if (p) scope = p.endsWith(PLAN_BLOCK_SUFFIX) ? { baseDir: documentDir(p), fallbackDirs, ...extra } : { baseDir: documentDir(p), root: documentDir(p), ...extra };
+      else if (d?.kind === "approve_plan" && d.plan_name) scope = { baseDir: plansDir(deps.home), fallbackDirs, ...extra }; // plan_name is set only for a plan file inside the plans dir
+    } else if (planName !== undefined && isPlanFile(planName)) scope = { baseDir: plansDir(deps.home), dirs: files.dirs }; // the plan drawer has no session: no cwd, no repository
     if (!scope) return notFound();
+    const docScope = scope;
+    // A file that exists and could be shown but lies outside every allowed place: the GUI (cookie, not a page's tagged sub-resource) may offer to add its folder
+    const missing = () => {
+      const tagged = validFileTag(whoOf(c), written, c.req.query("tag"));
+      const outside = !tagged && cookieOnly(c) ? outsideFolder(written, docScope, deps.home, deps.dataDir) : null;
+      return outside ? c.json({ error: "not found", outside }, 404) : notFound();
+    };
     try {
       const file = resolveDocumentFile(written, scope, deps.home, deps.dataDir);
-      if (!file) return notFound();
+      if (!file) return missing();
       const body = await readFile(file);
       const headers: Record<string, string> = {
         "Content-Type": FILE_TYPES[extname(file).toLowerCase()]!,
@@ -390,6 +418,16 @@ export function createApp(deps: AppDeps): Hono {
     } catch {
       return notFound();
     }
+  });
+
+  // The sub-folders of a folder under home, for the Read access folder picker (docs/spec/api.md). The GUI only: a Bearer is refused
+  app.get("/api/dirs", (c) => {
+    if (bearerOk(c)) return c.json({ error: "the folder list is for the GUI only" }, 403);
+    if (!cookieOk(c)) return c.json({ error: "unauthorized" }, 401);
+    c.header("Cache-Control", "private, no-cache");
+    c.header("X-Content-Type-Options", "nosniff");
+    const listing = listDirs(c.req.query("path"), deps.home, deps.dataDir);
+    return listing ? c.json(listing) : c.json({ error: "not found" }, 404);
   });
 
   // The lines around a `path:line` reference of a decision's document, read from the session's working directory (docs/spec/api.md). Unresolvable and refused are both 404

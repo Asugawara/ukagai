@@ -32,6 +32,7 @@ A human-readable version of the contract in section 3 of `docs/strategy/03-mvp-i
 | `GET` / `POST /api/sessions/:id/aside`, `DELETE /api/sessions/:id/aside/running` | GUI / TUI (cookie or Bearer) | Side questions to a throwaway fork of the session. See "Aside (side questions)" |
 | `POST /api/plans/:name/instruct` | GUI / TUI (cookie or Bearer) | Tell the agent that is still writing a plan something (queued like a checkpoint reply, typed into its terminal when idle). See below |
 | `GET /api/files` | GUI / TUI (cookie or Bearer) | An image of the document being shown (explanation or plan), from an allowlisted folder. See below |
+| `GET /api/dirs` | GUI (cookie only) | The sub-folders of a folder under the home directory, for the Read access folder picker of the settings page. See below |
 | `GET /api/source` | GUI (cookie or Bearer) | The lines around a `path:line` reference of a decision's document, read from the session's working directory. See below |
 | `POST /api/plans/:name/read` / `DELETE /api/plans/:name/read` | GUI / TUI (cookie or Bearer) | Mark a plan read (at a given `mtime`) / unread again. Kept in `<data-dir>/plans-read.json`. See below |
 | `GET /api/config` | GUI (cookie or Bearer) | Returns `{ "lang": "en" \| "ja", "build": string }`: the display language (the live `lang` setting, see `GET /api/settings`) and the current `app.js` version (the `?v=` value). The GUI reloads itself when `build` differs from its own |
@@ -355,9 +356,14 @@ The settings page (`/settings`) edits `<data-dir>/config.json` through these two
   },
   "claude": {
     "message_delivery": true         // false: no answer is delivered as a message by the ukagai mod; the hook waits for it (long-poll). Read when a decision is registered; a PUT / config.json without this group reads as true (the one default is DEFAULT_CLAUDE_SETTINGS in src/contract.ts)
+  },
+  "files": {                         // Read access: where GET /api/files may also read (below). A config.json without this group reads as the default
+    "dirs": []                       // folders the user added: real absolute paths, at most 50. A stale `repo` key in config.json or a PUT is ignored
   }
 }
 ```
+
+**`files`.** A `PUT` body **without** `files` keeps the current value (an older GUI tab or a hook that sends the settings does not clear it). A body whose `files` equals the current value is accepted from anyone. A different `files` (either field) is accepted from the GUI cookie only: with a Bearer it is 403 `{ "error": "files can only be changed from the GUI" }` and nothing is saved. Each entry of `dirs` is then checked in order: `~` / `~/…` is expanded to the home directory; the path must be absolute; its real path (symlinks resolved) must be an existing folder; it must not be `/` or a directory above the home directory (the home directory itself is fine); it must not lie in a refused place (the data directory, or the home directory's `.ssh` `.aws` `.gnupg` `.kube` `.docker` `.config` `.codex` `.ukagai` and the secret `Library` folders; `~/.claude` is the one refused folder that may be added, for its rules and skills) and must have no `.git` / `.ssh` / `.aws` / `.gnupg` segment. An entry that is already saved, spelled exactly as saved, is kept without these checks (a saved folder that has gone since must not stop removing another one; `GET /api/files` skips it). Entries with the same real path are merged; more than 50 folders after that is refused. The first entry that fails gives 400 `{ "error": "invalid folder", "path": "<the entry as sent>", "reason": "missing" | "not_a_folder" | "too_wide" | "refused" | "too_many" }` (`missing` also for a path that is not absolute; `too_wide` for `/` or above home) and nothing is saved. What is saved, returned and broadcast are the real paths. `config.json` keeps only absolute strings of `dirs` when it is read (at most 50); every folder is checked again whenever `GET /api/files` reads from it.
 
 A failed write (for example a read-only data directory) is a 500 `{ "error": "internal error" }` and **changes nothing**: the new values become current, reach the listeners and are broadcast only after the file was written (tmp + rename), so the server never runs on values that are not on disk. Concurrent `PUT`s are applied one after another (the last one wins, memory and file agree). Keys the schema does not know are stripped without an error.
 
@@ -410,7 +416,31 @@ Cookie or Bearer. `POST` body `{ "mtime": "<ISO>" }` (the `mtime` the human actu
 
 **Markdown.** `.md` (≤ 1 MB, over it 404) is served raw as `text/markdown; charset=utf-8` with `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-cache` and `Content-Security-Policy: sandbox; default-src 'none'; base-uri 'none'` (so a direct visit shows inert text); no rewrite, no helper. The roots and the path resolution are those of an image. The GUI renders it itself under a footnote (`docs/spec/markdown.md` 2.10).
 
+**Read access.** `path` may start with `~/` (the home directory is put in; images, HTML and Markdown alike). Beyond the fixed roots below (unchanged, tried first), the settings' `files` (`GET /api/settings`) open two more places, for `decision` and, for the added folders only, `plan`:
+
+- **Added folders** (`files.dirs`): the real path must be a regular file under the folder, outside the refused places (as for `PUT /api/settings`, `~/.claude` not refused) and pass the name rules of `GET /api/source` for an absolute path (no `.git` `.ssh` `.aws` `.gnupg` segment, no file named as a secret, such as `credentials.png`). A folder that would not pass the `PUT` check any more (gone, now a file, hand-edited into `config.json`) is skipped.
+- **The session's repository** (whenever the decision's session has a `cwd`): the root of `GET /api/source` (the repository above `cwd`, or `cwd` itself; never `/`, home or above) with the same refusals: the refused areas (`~/.claude` included) and the name rules relative to the root (a dot-folder outside the allowlist, a `.env`, …). The plan drawer (`plan=`) has no session, so neither `cwd` nor the repository is used there.
+
+A relative path is tried against, in order: the document's directory, `<session.scratchpad_dir>/ukagai` (plan documents, above), then the session's real `cwd` and its repository root (when the session has a `cwd`). Each candidate is checked against the fixed roots, then the added folders, then the repository. The size and type limits are unchanged. A page's rewritten relative references (`tag=`) carry the same `decision=` / `plan=`, so they resolve within the same places.
+
+**`outside`.** When nothing can be served, a GUI request (the cookie alone: no Bearer, no valid `tag`) gets 404 `{ "error": "not found", "outside": "<real folder of the file>" }` if one candidate names a file that exists, has a served type and size, lies in no refused place (refused areas less `~/.claude`, the name rules, the data directory) and lies under none of the places above, and its folder would pass the `PUT /api/settings` check (not `/` or above home); the GUI can offer to add that folder. Every other 404 is the plain `{ "error": "not found" }`.
+
 The real path (symlinks resolved) must be a regular file under one of: `<HOME>/.claude/plans/`, a Claude Code scratchpad (`<tmp>/claude-*/…/scratchpad/` under `/private/tmp`, `/tmp` or `os.tmpdir()`), `<data-dir>/`, or the document's own directory **only when the document is a standalone explanation file** (its `explanation.path` has no `#ukagai-explain` suffix and passed the create-time path check); a plan file's or plan-block explanation's directory never becomes a root; its extension one of `.png` `.jpg` `.jpeg` `.gif` `.webp`; at most 10 MB. → 200 with the bytes, `Content-Type` by extension, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-cache`. Everything else (unknown decision / plan, missing file, directory, forbidden location, symlink leaving the roots, wrong extension, too big, NUL in the path) → 404 `{ "error": "not found" }`, with no difference between missing and forbidden. 401 without cookie or Bearer. There is never a directory listing.
+
+### GET /api/dirs
+
+`GET /api/dirs[?path=<absolute path or ~/…>]`. The GUI cookie only: 403 with a Bearer (also together with the cookie), 401 without either. The folder picker of Settings → Read access. `path` defaults to the home directory; `~/` is expanded and the real path is used. 404 `{ "error": "not found" }` when it is not the home directory or under it, missing, not a folder, unreadable, or a refused place (as for `PUT /api/settings` `files`). Response 200, with `Cache-Control: private, no-cache` and `X-Content-Type-Options: nosniff`:
+
+```json
+{
+  "path": "/Users/me/dev",           // the real path listed
+  "parent": "/Users/me",             // the folder above; null for the home directory
+  "entries": [                        // sub-folders only (no files; a symlink is not followed and not listed), sorted by name (code units), at most 500
+    { "name": ".git", "refused": true, "hidden": true }  // refused: a refused place (~/.claude is not) or named .git / .ssh / .aws / .gnupg; hidden: the name starts with "."
+  ],
+  "truncated": false                 // true when there were more than 500
+}
+```
 
 ### GET /api/source
 
@@ -656,6 +686,7 @@ The allowed transitions are as above (`cancel` uses the existing transitions) (`
 | Authorization | Endpoints |
 |---|---|
 | Bearer only | `POST /api/decisions`, `GET /api/decisions/:id/wait`, `POST /api/decisions/:id/ack`, `POST /api/decisions/:id/handoff`, `GET /api/sessions/:id/open`, `GET /api/sessions/:id/pending-rewrite`, `POST .../consume` |
+| cookie only | `GET /api/dirs` (a Bearer gets 403); changing `files` with `PUT /api/settings` (a Bearer gets 403) |
 | cookie or Bearer | `POST /api/decisions/:id/answer`, `POST /api/events` (with cookie alone, only events whose `hook_event_name` is `ukagai.session_panel_open`. Others get 403), `GET /api/decisions`, `GET /api/decisions/:id`, `GET /api/decisions/:id/history`, `GET /api/plans`, `GET /api/plans/:name`, `GET /api/sessions/:id/plan-versions`, `GET /api/sessions/:id/aside`, `POST /api/sessions/:id/aside`, `DELETE /api/sessions/:id/aside/running`, `GET /api/files`, `GET /api/source`, `POST /api/plans/:name/instruct`, `POST /api/plans/:name/read`, `DELETE /api/plans/:name/read`, `GET /api/sessions`, `GET /api/metrics`, `POST /api/gui/log`, `GET /api/config`, `GET /api/settings`, `PUT /api/settings`, `GET /api/skill`, `PUT /api/skill`, `DELETE /api/skill`, `GET /api/stream` |
 | none | `GET /healthz`, `GET /`, `GET /settings` (and `/settings/`), `GET /public/*` |
 - **Host**: anything other than `127.0.0.1:<port>` and `localhost:<port>` (port is the serve one) gets 400 (DNS rebinding protection).

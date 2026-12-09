@@ -347,6 +347,14 @@ gui("settings page (light, dark): all text in --fg or an accent, >= 7:1", async 
   }
 });
 
+gui("settings Read access pane (light, dark): all text in --fg or an accent, >= 7:1", async () => {
+  for (const theme of ["light", "dark"] as const) {
+    ab("open", base + "/settings"); // a hash-only change would keep the page of the previous round
+    await open("/settings#files", "document.querySelector('#fp-box .set-crumbs')", theme);
+    sweep(`settings files ${theme}`);
+  }
+});
+
 gui("settings Skill pane (light, dark; edit, preview, diff, unsaved and reset armed): all text in --fg or an accent, >= 7:1", async () => {
   const def = (await api("/api/skill")).default as string;
   await api("/api/skill", { text: def + "\n# Heading\n\nA line the test added.\n" }, "PUT");

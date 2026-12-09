@@ -89,7 +89,7 @@ const MARK_RE = /(?<!=)==(?=[^\s=])([^=\n]*?[^\s=])==(?!=)/g;
 // `path:12:3`, `path#L12`, `path#L12-L20`. The path ends in an extension, or has no extension but a `/` and a line part, or starts with `./` `../` `/` `~/`
 const REF_EXT = /\.[a-z][a-z0-9]{0,5}$/i;
 const REF_ANCHOR = /^(?:~\/|\.{1,2}\/|\/)/;
-const REF_PATH = /^(?:~\/|\.{1,2}\/|\/)?(?:[\w@.+-]+\/)*[\w@.+-]+$/;
+const REF_PATH = /^(?:~\/|\.{1,2}\/|\/)?(?:[\p{L}\p{M}\p{N}_@.+-]+\/)*[\p{L}\p{M}\p{N}_@.+-]+$/u;
 const REF_TAIL = /(?::\d+(?:-\d+|:\d+)?|#L\d+(?:-L\d+)?)$/;
 
 /** `dir` is the folders with their trailing `/` ("" when there are none), `rest` the file name and the line part as written. Null when `text` is no file reference */

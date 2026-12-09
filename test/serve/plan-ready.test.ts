@@ -195,16 +195,16 @@ test("ready is false while a decision of the session is pending and true after i
   await e.event("Stop");
   e.plan(COMPLETE);
   await until(() => e.updates.some((u) => u.name === "fox.md" && u.ready));
-  const n = e.updates.length;
   const d = await e.ask();
-  await until(() => e.updates.length > n);
-  assert.equal(e.updates.at(-1)!.ready, false, "the human is asked something first");
-  assert.equal((await e.listed())!.ready, false);
+  // Wait for the state, not for "one more update": a second `ready: true` announcement of the same file (the watcher's timer and its
+  // poll can both report one write) may still be on its way when the ask returns, and it would be taken for the answer to the ask.
+  // The stream keeps order, so once `false` is the latest, no stale `true` can follow.
+  await until(() => e.updates.at(-1)?.ready === false);
+  assert.equal((await e.listed())!.ready, false, "the human is asked something first");
   const m = e.updates.length;
   const r = await e.api(`/api/decisions/${d.id}/answer`, { answers: { "Which one, A or B?": "A" } });
   assert.equal(r.status, 200);
-  await until(() => e.updates.length > m);
-  assert.equal(e.updates.at(-1)!.ready, true);
+  await until(() => e.updates.length > m && e.updates.at(-1)!.ready === true);
   assert.equal((await e.listed())!.ready, true);
 });
 

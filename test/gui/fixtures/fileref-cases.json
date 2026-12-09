@@ -34,7 +34,11 @@
     "~/bin/run",
     "/usr/local/bin/tool",
     "src/Makefile:4",
-    "lib/Rakefile#L9"
+    "lib/Rakefile#L9",
+    "docs/設計メモ/概要.md",
+    "~/Downloads/GEO初期分析/menu.md:3",
+    "~/メモ/カ\u3099イド.md",
+    "docs/カ\u3099イド.md:3"
   ],
   "plain": [
     "npm test",

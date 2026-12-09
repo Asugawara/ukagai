@@ -139,11 +139,13 @@ const $ = (id) => document.getElementById(id);
 
 // ---- Settings (GET /api/settings, SSE settings.updated; edited on /settings) ----
 // Same shape as the Settings schema in src/contract.ts. `loaded` below does not depend on it: the defaults apply until the first fetch lands
-const DEFAULT_SETTINGS = { lang: "en", theme: "system", hints: true, checkpoints: { enabled: true, codex_delay_s: 180, terminal_delivery: true }, plans: { auto_show: false, instruction_presets: [] }, notify: { sound: false, browser: false, title_badge: true } };
+const DEFAULT_SETTINGS = { lang: "en", theme: "system", hints: true, checkpoints: { enabled: true, codex_delay_s: 180, terminal_delivery: true }, plans: { auto_show: false, instruction_presets: [] }, notify: { sound: false, browser: false, title_badge: true }, files: { dirs: [] } };
 let settings = DEFAULT_SETTINGS;
 function applySettings(s) {
   const prev = settings;
-  settings = { ...DEFAULT_SETTINGS, ...s, plans: { ...DEFAULT_SETTINGS.plans, ...s.plans }, notify: { ...DEFAULT_SETTINGS.notify, ...s.notify } };
+  settings = { ...DEFAULT_SETTINGS, ...s, plans: { ...DEFAULT_SETTINGS.plans, ...s.plans }, notify: { ...DEFAULT_SETTINGS.notify, ...s.notify }, files: { ...DEFAULT_SETTINGS.files, ...s.files } };
+  const filesChanged = JSON.stringify(prev.files) !== JSON.stringify(settings.files);
+  if (filesChanged) mdFiles.clear(); // what could be read has changed: every file is asked for again
   const root = document.documentElement;
   if (settings.theme === "system") delete root.dataset.theme; else root.dataset.theme = settings.theme;
   // highlight.js ships two stylesheets switched by media query: pin the one that matches the theme
@@ -159,7 +161,24 @@ function applySettings(s) {
     if (changed("plans") && settings.plans.auto_show && shownId == null) advance();
     fillChips(); // the instruction presets show without a reload
     refreshItems();
+    if (filesChanged) redrawForFiles();
   }
+}
+// The readable folders changed: the open document is drawn again (its images and footnote files are asked for again), and the Markdown boxes that were open are reopened
+function redrawForFiles() {
+  const open = [...document.querySelectorAll(".fr-toggle[data-md][aria-expanded=true]")].map((b) => b.dataset.md);
+  models.clear();
+  renderAll();
+  if (!open.length) return;
+  let tries = 0;
+  const reopen = () => {
+    for (const path of open.splice(0)) {
+      const b = [...document.querySelectorAll(".fr-toggle[data-md]")].find((x) => x.dataset.md === path && x.getAttribute("aria-expanded") !== "true");
+      if (b) toggleMarkdown(b); else open.push(path);
+    }
+    if (open.length && ++tries < 40) setTimeout(reopen, 50);
+  };
+  setTimeout(reopen, 0);
 }
 const settingsReq = () => fetch("/api/settings", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((s) => { if (s) applySettings(s); }, () => {});
 const openSettings = () => { stashDrafts(); location.href = "/settings"; };
@@ -460,7 +479,7 @@ const BADGE_RE = new RegExp(`^(\\s*)\\[(${BADGES.replaceAll(" ", "|")})\\][ \\t]
 // src/tui/markdown.ts fileRef is the same grammar: test/gui/fixtures/fileref-cases.json pins both
 const REF_EXT = /\.[a-z][a-z0-9]{0,5}$/i;
 const REF_ANCHOR = /^(?:~\/|\.{1,2}\/|\/)/;
-const PATH_SHAPE = /^(?:~\/|\.{1,2}\/|\/)?(?:[\w@.+-]+\/)*[\w@.+-]+$/;
+const PATH_SHAPE = /^(?:~\/|\.{1,2}\/|\/)?(?:[\p{L}\p{M}\p{N}_@.+-]+\/)*[\p{L}\p{M}\p{N}_@.+-]+$/u;
 const FILEREF_TAIL = /(?::(\d+)(?:-(\d+)|:\d+)?|#L(\d+)(?:-L(\d+))?)$/;
 // A reference split for display, or null: `up` and `near` are the folders (`near`: the closest one), `base` the file name, `tail` the line part as written; `line` / `end` are numbers or null
 function fileRefParts(text) {
@@ -626,15 +645,58 @@ const mdPeekButton = (path, doc) => {
   const label = t("md_show", { path });
   return el("button", { type: "button", class: "fr-toggle", tabindex: "-1", "aria-expanded": "false", "aria-label": label, title: label, "data-decision": doc.id, "data-md": path }, chevron());
 };
-// One fetch per file of a document (the closed footnote row and the opened box share it): the text, or null when it cannot be read
+// One fetch per file of a document (the closed footnote row and the opened box share it): `{ text }`, `{ outside }` (the folder it lies in, which is not
+// among the readable ones yet: the 404 of the server names it) or `{ missing: true }`. Emptied when the readable folders change
 const mdFiles = new Map();
 function fetchMd(path, doc) {
   const url = imageUrl(path, doc);
-  if (!url) return Promise.resolve(null);
+  if (!url) return Promise.resolve({ missing: true });
   const key = `${doc.id}|${path}`;
   let p = mdFiles.get(key);
-  if (!p) mdFiles.set(key, (p = fetch(url, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null), () => null)));
+  if (!p) {
+    mdFiles.set(key, (p = fetch(url, { credentials: "same-origin" }).then(async (r) => {
+      if (r.ok) return { text: await r.text() };
+      const j = r.status === 404 ? await r.json().catch(() => null) : null;
+      return typeof j?.outside === "string" && j.outside ? { outside: j.outside } : { missing: true };
+    }, () => ({ missing: true }))));
+  }
   return p;
+}
+// The home directory (for `~` in a folder name), asked once from the folder picker's first listing; null when it cannot be told
+let homeDirP = null;
+const homeDir = () => (homeDirP ??= fetch("/api/dirs", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null), () => null).then((j) => (typeof j?.path === "string" ? j.path : null)));
+const tildeHome = (p, home) => (home && p === home ? "~" : home && p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
+// PUT the settings with `dir` added to the readable folders (the whole object, as the settings page does); the new settings are applied at once, so the open document is drawn again
+async function allowDir(dir) {
+  const get = await fetch("/api/settings", { credentials: "same-origin" });
+  if (!get.ok) throw new Error(`HTTP ${get.status}`);
+  const cur = await get.json();
+  const files = { ...DEFAULT_SETTINGS.files, ...cur.files };
+  const put = await fetch("/api/settings", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...cur, files: { ...files, dirs: [...files.dirs, dir] } }) });
+  const body = await put.json().catch(() => ({}));
+  if (!put.ok) throw new Error(body.error === "invalid folder" && body.reason ? t(`set_files_reason_${body.reason}`, { path: String(body.path ?? dir) }) : (body.error ?? `HTTP ${put.status}`));
+  return body;
+}
+// The box of a file in a folder that may not be read yet: what is wrong, a button that allows the folder, and a link to the settings page
+async function outsideBox(box, dir, again) {
+  const home = await homeDir();
+  const err = el("p", { class: "md-peek-err", role: "alert" });
+  const allow = el("button", { type: "button", class: "md-peek-btn md-peek-allow" }, icon("folder-check"), el("span", { class: "btn-text", text: t("md_allow", { dir: tildeHome(dir, home) }) }));
+  allow.addEventListener("click", async () => {
+    allow.disabled = true;
+    err.textContent = "";
+    try {
+      const prev = JSON.stringify(settings.files);
+      applySettings(await allowDir(dir));
+      if (JSON.stringify(settings.files) === prev) { mdFiles.clear(); again(); } // already allowed: nothing was redrawn, so read the file again here
+    } catch (e) {
+      err.textContent = String(e?.message ?? e);
+      allow.disabled = false;
+    }
+  });
+  const manage = el("a", { class: "md-peek-link", href: "/settings#files", target: "_blank", rel: "noopener" }, icon("settings"), el("span", { class: "btn-text", text: t("md_manage") }));
+  box.classList.add("missing", "outside");
+  box.replaceChildren(el("p", { class: "md-peek-note", text: t("md_outside") }), el("div", { class: "md-peek-actions" }, allow, manage), err);
 }
 // The first ATX heading outside code fences (else the first non-empty line), clipped, and the number of lines
 function mdSummary(text) {
@@ -674,7 +736,7 @@ function mdRelativeImages(md, path) {
 }
 // Bare `/…/x.md` and `~/…/x.md` in a footnote definition become code, so they are handled like a path in backticks
 function wrapMdPaths(text) {
-  return text.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? part : part.replace(/(^|[\s（])((?:~\/|\/)(?:[\w@.+-]+\/)*[\w@+-][\w@.+-]*\.md)(?![\w/.@+-])/g, "$1`$2`"))).join("");
+  return text.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? part : part.replace(/(^|[\s（])((?:~\/|\/)(?:[\p{L}\p{M}\p{N}_@.+-]+\/)*[\p{L}\p{N}_@+-][\p{L}\p{M}\p{N}_@.+-]*\.md)(?![\p{L}\p{M}\p{N}_/.@+-])/gu, "$1`$2`"))).join("");
 }
 
 const openPeeks = new WeakMap(); // button -> the box it opened
@@ -697,9 +759,15 @@ async function toggleMarkdown(btn) {
   }
   openPeeks.set(btn, box);
   btn.setAttribute("aria-expanded", "true");
-  const text = await fetchMd(path, doc);
+  await fillPeek(btn, box, path, doc);
+}
+async function fillPeek(btn, box, path, doc) {
+  const got = await fetchMd(path, doc);
   if (openPeeks.get(btn) !== box) return;
-  if (text === null) { box.classList.add("missing"); box.textContent = t("md_missing"); return; }
+  if (got.outside) { await outsideBox(box, got.outside, () => fillPeek(btn, box, path, doc)); return; }
+  if (got.missing) { box.classList.add("missing"); box.textContent = t("md_missing"); return; }
+  const text = got.text;
+  box.classList.remove("missing", "outside");
   const body = el("div", { class: "md-peek-body md" });
   const full = el("button", { type: "button", class: "md-peek-btn", text: t("frame_full"), onclick: () => openMdFull(path, body, btn) });
   const close = el("button", { type: "button", class: "md-peek-btn", text: t("frame_close"), onclick: () => { toggleMarkdown(btn); btn.focus({ preventScroll: true }); } });
@@ -3824,9 +3892,9 @@ function footnoteDefs(defs, doc, root) {
         shortRef(code, r, { ...doc, noMdPeek: true }); // the short chip only; the button is added just below
         const meta = el("span", { class: "fn-md-meta" });
         code.after(mdPeekButton(r.path, doc), meta);
-        fetchMd(r.path, doc).then((md) => {
-          if (md === null) return;
-          const s = mdSummary(md);
+        fetchMd(r.path, doc).then((got) => {
+          if (got.text === undefined) return;
+          const s = mdSummary(got.text);
           meta.textContent = [s.heading, count("md_lines", s.lines)].filter(Boolean).join(" · ");
           const tip = `${r.base} — ${s.heading || count("md_lines", s.lines)}`;
           for (const sup of [root, document].flatMap((x) => (x ? [...x.querySelectorAll("sup.fn")] : []))) if (sup.dataset.fn === id) sup.setAttribute("data-def", tip);
