@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { optInPlanAutoShow } from "../support/plans-auto.js";
+import { holdLease } from "./lease.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const REQUIRE_BROWSER = process.env["UKAGAI_REQUIRE_BROWSER"] === "1";
@@ -108,7 +109,7 @@ async function seedQuestion(explained = true): Promise<{ id: string }> {
     ...(explained ? { explanation: { path: docPath, markdown, has: { mermaid: false, table: false, diff: false }, match: "question", attached_via: "first_call" } } : {}),
   });
   assert.ok(d.id, JSON.stringify(d));
-  void api(`/api/decisions/${d.id}/wait?timeout_ms=60000`).catch(() => {});
+  await holdLease(api, d.id);
   return { id: d.id };
 }
 async function cancelAll() {

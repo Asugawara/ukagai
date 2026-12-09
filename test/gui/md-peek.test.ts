@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { optInPlanAutoShow } from "../support/plans-auto.js";
+import { holdLease } from "./lease.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const HAS_BROWSER = spawnSync("agent-browser", ["--version"], { stdio: "ignore" }).status === 0;
@@ -151,7 +152,7 @@ async function seedDoc(markdown: string, question: string, file = "ex.md", label
     explanation: { path: docPath, markdown, has: { mermaid: true, table: true, diff: true }, match: "question", attached_via: "first_call" },
   });
   assert.ok(d.id, `cannot create decision: ${JSON.stringify(d)}`);
-  void api(`/api/decisions/${d.id}/wait?timeout_ms=60000`).catch(() => {}); // a hook waiting keeps the lease (10 s) alive; cancelAll ends it
+  await holdLease(api, d.id);
   return { id: d.id };
 }
 
