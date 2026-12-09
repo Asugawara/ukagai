@@ -729,6 +729,7 @@ html:has(> body.settings-page) { scrollbar-gutter: stable; }
 .set-preview pre { overflow-x: auto; background: var(--code); border-radius: 6px; padding: 6px 10px; }
 .set-preview table { border-collapse: collapse; }
 .set-preview th, .set-preview td { border: 1px solid var(--line); padding: 2px 8px; }
+.set-preview a { color: var(--accent); }
 .set-view > .set-help { padding: 8px 12px 0; }
 .set-diff { padding: 6px 0; overflow-x: auto; }
 .set-diff > div { padding: 0 12px; white-space: pre; }
