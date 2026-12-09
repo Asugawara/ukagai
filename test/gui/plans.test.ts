@@ -181,7 +181,12 @@ function gui(name: string, fn: (t: TestContext) => Promise<void>) {
     await cancelAll();
     cleanPlans();
     ab("set", "viewport", "1440", "900");
-    try { await fn(t); } finally { await cancelAll(); cleanPlans(); }
+    try { await fn(t); } finally {
+      await cancelAll(); cleanPlans();
+      // The Ask panel remembers that it is open in localStorage (the `a` key opens it); a test must not leave it open,
+      // or the next test's first Esc closes the panel instead of marking the plan read
+      try { ev(`localStorage.removeItem("ukagai.aside.open"), "ok"`); } catch {}
+    }
   });
 }
 
