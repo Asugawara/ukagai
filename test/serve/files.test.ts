@@ -395,3 +395,147 @@ test("a Markdown file is served raw as text/markdown from the same roots; outsid
   assert.equal((await e.file(join(e.home, "x.md"))).status, 404);
   assert.equal((await e.file(join(e.scratch, "bl", "reports", "bench.md"), false)).status, 401);
 });
+
+// ---- Read access (Settings `files`): folders the user added, the session's repository, `~/`, and `outside` ----
+
+/** A server like env(), a cookie of its GUI, `files` set through PUT /api/settings, and a question decision whose session runs in `cwd` */
+async function readEnv(files: { repo: boolean; dirs: string[] }, cwd = "/nonexistent-ukagai-cwd") {
+  const e = await env();
+  const cookie = ((await fetch(e.url + "/")).headers.get("set-cookie") ?? "").split(";")[0]!;
+  const settings = (await (await fetch(e.url + "/api/settings", { headers: { cookie } })).json()) as Record<string, unknown>;
+  const p = await fetch(e.url + "/api/settings", { method: "PUT", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ ...settings, files }) });
+  assert.equal(p.status, 200, await p.clone().text());
+  const r = await fetch(e.url + "/api/decisions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${e.h.token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      tool_use_id: "tu-read",
+      kind: "answer_question",
+      session: { session_id: "sess-read", cwd, transcript_path: join(e.home, ".claude", "projects", "p", "sess-read.jsonl"), scratchpad_dir: e.scratch },
+      request: { questions: [{ question: "R?", header: "R", options: [{ label: "A" }, { label: "B" }], multiSelect: false }] },
+      explanation: { path: join(e.scratch, "ukagai", "ex.md"), markdown: "---\nukagai: 1\n---\n## Why this decision is needed now\nx\n", has: { mermaid: false, table: false, diff: false }, match: "question", attached_via: "first_call" },
+    }),
+  });
+  assert.equal(r.status, 201, await r.clone().text());
+  const id = ((await r.json()) as { id: string }).id;
+  const read = (path: string, how: "bearer" | "cookie" = "bearer") => fetch(`${e.url}/api/files?decision=${id}&path=${encodeURIComponent(path)}`, { headers: how === "bearer" ? { authorization: `Bearer ${e.h.token}` } : { cookie } });
+  return { ...e, id, cookie, read };
+}
+
+test("read access: an added folder serves .md / .png / .html (and the page's own relative files); ~/ is expanded; an added ~/.claude/rules is read", async () => {
+  const added = tmp();
+  put(join(added, "notes", "x.md"), "# X\n");
+  put(join(added, "shot.png"));
+  put(join(added, "page.html"), '<img src="img/p.png">');
+  put(join(added, "img", "p.png"));
+  const e = await readEnv({ repo: false, dirs: [added] });
+  assert.equal((await e.read(join(added, "notes", "x.md"))).status, 200);
+  assert.equal((await e.read(join(added, "shot.png"))).status, 200);
+  const page = await e.read(join(added, "page.html"));
+  assert.equal(page.status, 200);
+  const src = /<img src="([^"]+)"/.exec(await page.text())![1]!.replace(/&amp;/g, "&");
+  assert.equal((await fetch(e.url + src)).status, 200); // the tag alone, the same scope (whoOf gives the same decision)
+
+  // an added ~/.claude/rules (~/.claude is the one refused home folder a folder the user added may be in), then ~/ once home itself is added
+  put(join(e.home, "x.md"), "# home\n");
+  put(join(e.home, ".claude", "rules", "r.md"), "# rule\n");
+  put(join(e.home, ".claude", "other.md"), "# other\n");
+  put(join(e.home, ".ssh", "k.md"), "# no\n");
+  const setDirs = async (dirs: string[]) => {
+    const settings = (await (await fetch(e.url + "/api/settings", { headers: { cookie: e.cookie } })).json()) as Record<string, unknown>;
+    const p = await fetch(e.url + "/api/settings", { method: "PUT", headers: { cookie: e.cookie, "content-type": "application/json" }, body: JSON.stringify({ ...settings, files: { repo: false, dirs } }) });
+    assert.equal(p.status, 200, await p.clone().text());
+  };
+  await setDirs([added, "~/.claude/rules"]);
+  assert.equal((await e.read("~/.claude/rules/r.md")).status, 200);
+  assert.equal((await e.read(join(e.home, ".claude", "rules", "r.md"))).status, 200);
+  assert.equal((await e.read("~/.claude/other.md")).status, 404);
+  assert.equal((await e.read("~/x.md")).status, 404);
+  await setDirs([added, "~/.claude/rules", "~"]);
+  assert.equal((await e.read("~/x.md")).status, 200);
+  assert.equal((await e.read("~/.claude/other.md")).status, 200); // home added: ~/.claude is let through like any added folder
+  assert.equal((await e.read("~/.ssh/k.md")).status, 404); // every other refused folder stays refused
+});
+
+test("read access: what an added folder never serves: .ssh / .git inside it, a symlink out of it, an .md over 1 MB, a refused name", async () => {
+  const added = tmp();
+  const elsewhere = put(join(tmp(), "out.md"), "# out\n");
+  put(join(added, ".ssh", "x.md"), "# no\n");
+  put(join(added, "sub", ".git", "x.md"), "# no\n");
+  put(join(added, "big.md"), Buffer.alloc(1024 * 1024 + 1, "a"));
+  put(join(added, "secrets.png"));
+  symlinkSync(elsewhere, join(added, "link.md"));
+  const e = await readEnv({ repo: false, dirs: [added] });
+  for (const p of [join(added, ".ssh", "x.md"), join(added, "sub", ".git", "x.md"), join(added, "link.md"), join(added, "big.md"), join(added, "secrets.png")]) {
+    const r = await e.read(p);
+    assert.equal(r.status, 404, p);
+    assert.deepEqual(await r.json(), { error: "not found" }, p);
+  }
+});
+
+test("read access: with repo on, relative paths try the session's cwd and then its repository root; refused names stay refused; off, none of them", async () => {
+  const repo = tmp();
+  mkdirSync(join(repo, ".git"));
+  const cwd = join(repo, "pkg");
+  put(join(cwd, "docs", "x.md"), "# cwd\n");
+  put(join(repo, "top.md"), "# root\n");
+  put(join(repo, "shot.png"));
+  put(join(repo, ".hidden", "h.md"), "# no\n");
+  const on = await readEnv({ repo: true, dirs: [] }, cwd);
+  assert.equal(await (await on.read("docs/x.md")).text(), "# cwd\n");
+  assert.equal(await (await on.read("top.md")).text(), "# root\n");
+  assert.equal((await on.read(join(repo, "shot.png"))).status, 200);
+  assert.equal((await on.read(".hidden/h.md")).status, 404); // a dot-folder the repository rules refuse
+  assert.equal((await on.read(".git/HEAD.md")).status, 404);
+  // the plan drawer (plan=) has no session: no cwd, no repository
+  assert.equal((await on.get(`plan=p.md&path=${encodeURIComponent("top.md")}`)).status, 404);
+
+  const off = await readEnv({ repo: false, dirs: [] }, cwd);
+  assert.equal((await off.read("docs/x.md")).status, 404);
+  assert.equal((await off.read("top.md")).status, 404);
+  assert.equal((await off.read(join(repo, "top.md"))).status, 404);
+});
+
+test("read access: an added folder is still served through plan=; its relative path is not resolved against a session", async () => {
+  const added = tmp();
+  put(join(added, "a.md"), "# a\n");
+  const e = await readEnv({ repo: true, dirs: [added] });
+  assert.equal((await e.get(`plan=p.md&path=${encodeURIComponent(join(added, "a.md"))}`)).status, 200);
+});
+
+test("outside: only a cookie request for an existing, servable file outside every root gets the folder", async () => {
+  const out = tmp();
+  const file = put(join(out, "sub", "r.md"), "# r\n");
+  put(join(out, "note.txt"), "x");
+  const e = await readEnv({ repo: false, dirs: [] });
+  put(join(e.home, ".ssh", "k.md"), "# no\n");
+  put(join(e.home, ".claude", "x.md"), "# no\n");
+
+  const r = await e.read(file, "cookie");
+  assert.equal(r.status, 404);
+  assert.deepEqual(await r.json(), { error: "not found", outside: realpathSync(join(out, "sub")) });
+  assert.equal(r.headers.get("content-security-policy"), ERROR_CSP);
+  // ~/.claude can be added, so it is offered like any other folder
+  assert.deepEqual(await (await e.read(join(e.home, ".claude", "x.md"), "cookie")).json(), { error: "not found", outside: realpathSync(join(e.home, ".claude")) });
+  // bearer, a missing file, a type that is never served, a folder, a refused place: the plain 404
+  for (const [p, how] of [[file, "bearer"], [join(out, "gone.md"), "cookie"], [join(out, "note.txt"), "cookie"], [join(e.home, ".ssh", "k.md"), "cookie"], [join(out, "sub"), "cookie"]] as const) {
+    const x = await e.read(p, how);
+    assert.equal(x.status, 404, p);
+    assert.deepEqual(await x.json(), { error: "not found" }, `${p} ${how}`);
+  }
+  // a tagged request (a page's sub-resource) never learns it, cookie or not
+  const tagged = await fetch(`${e.url}/api/files?decision=${e.id}&path=${encodeURIComponent(file)}&tag=${fileTag(`decision=${e.id}`, file)}`, { headers: { cookie: e.cookie } });
+  assert.equal(tagged.status, 404);
+  assert.deepEqual(await tagged.json(), { error: "not found" });
+  // a file directly above home: its folder could not be added, so it is not offered
+  const aboveHome = join(e.home, "..", `ukagai-above-${process.pid}.md`);
+  writeFileSync(aboveHome, "# above\n");
+  try {
+    assert.deepEqual(await (await e.read(aboveHome, "cookie")).json(), { error: "not found" });
+  } finally {
+    rmSync(aboveHome, { force: true });
+  }
+  // over the size limit: not servable, so no folder either
+  const big = put(join(out, "big.md"), Buffer.alloc(1024 * 1024 + 1, "a"));
+  assert.deepEqual(await (await e.read(big, "cookie")).json(), { error: "not found" });
+});

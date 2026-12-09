@@ -908,6 +908,9 @@ export const INSTRUCTION_PRESETS_MAX = 10;
 export const INSTRUCTION_PRESET_MAX_CHARS = 300;
 
 export const DEFAULT_CLAUDE_SETTINGS = { message_delivery: true };
+/** Most folders in `files.dirs` */
+export const READ_DIRS_MAX = 50;
+export const DEFAULT_FILES_SETTINGS: { repo: boolean; dirs: string[] } = { repo: true, dirs: [] };
 
 export const Settings = z.object({
   /** Display language of the GUI / TUI (and the language the agent writes explanations in) */
@@ -944,6 +947,18 @@ export const Settings = z.object({
       message_delivery: z.boolean(),
     })
     .default(DEFAULT_CLAUDE_SETTINGS),
+  /**
+   * Where GET /api/files may also read (Read access on the Settings page). Changed from the GUI only; PUT checks and normalises `dirs` (docs/spec/api.md).
+   * A PUT without `files` keeps the current value
+   */
+  files: z
+    .object({
+      /** true: a decision's documents may read from its session's repository root (relative paths also try the session's cwd and that root) */
+      repo: z.boolean(),
+      /** Folders the user added: real absolute paths, at most READ_DIRS_MAX */
+      dirs: z.array(z.string()),
+    })
+    .default(DEFAULT_FILES_SETTINGS),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -955,6 +970,7 @@ export const DEFAULT_SETTINGS: Settings = {
   plans: { auto_show: false, instruction_presets: [] },
   notify: { sound: false, browser: false, title_badge: true },
   claude: DEFAULT_CLAUDE_SETTINGS,
+  files: DEFAULT_FILES_SETTINGS,
 };
 
 // ---- The user's version of the skill (GET / PUT / DELETE /api/skill) ----

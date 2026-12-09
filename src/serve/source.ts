@@ -24,7 +24,12 @@ export interface SourceEnv {
 const HOME_REFUSED = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".claude", ".codex", ".ukagai", "Library/Keychains", "Library/Cookies", "Library/Application Support", "Library/Containers", "Library/Group Containers", "Library/Mail", "Library/Messages", "Library/Safari"];
 
 /** Directory names refused anywhere in a path (`.git` also as the last segment: a worktree's `.git` is a file) */
-const REFUSED_DIRS = new Set([".git", ".ssh", ".aws", ".gnupg"]);
+export const REFUSED_DIRS: ReadonlySet<string> = new Set([".git", ".ssh", ".aws", ".gnupg"]);
+
+const segmentsOf = (path: string): string[] => fold(path).split(/[\\/]+/).filter((p) => p !== "" && p !== "." && p !== "..");
+
+/** A path with a `.git`, `.ssh`, `.aws` or `.gnupg` segment (any case) */
+export const hasRefusedSegment = (path: string): boolean => segmentsOf(path).some((p) => REFUSED_DIRS.has(p));
 
 /** Dot-segments a repository commonly references; every other segment that starts with `.` is refused */
 const DOT_DIRS = new Set([".github", ".gitlab", ".circleci", ".vscode", ".devcontainer", ".husky", ".changeset", ".storybook", ".claude", ".agents", ".claude-plugin", ".cursor"]);
@@ -67,7 +72,7 @@ const fold = (s: string): string => s.normalize("NFKC").toLowerCase();
  * refused and the folders count for the name rules; an absolute path's upper part (`~/.herdr/worktrees/...`, `~/secrets/proj`) is none of the document's business
  */
 export function isDenied(path: string, rel = true): boolean {
-  const parts = fold(path).split(/[\\/]+/).filter((p) => p !== "" && p !== "." && p !== "..");
+  const parts = segmentsOf(path);
   const name = parts.pop() ?? "";
   if (parts.some((p) => REFUSED_DIRS.has(p)) || REFUSED_DIRS.has(name)) return true;
   if (rel) {
@@ -95,7 +100,7 @@ const statOf = (p: string): Stats | null => {
   }
 };
 
-const under = (p: string, base: string): boolean => p.startsWith(base.endsWith(sep) ? base : base + sep);
+export const under = (p: string, base: string): boolean => p.startsWith(base.endsWith(sep) ? base : base + sep);
 const idOf = (st: Stats): string => `${st.dev}:${st.ino}`;
 
 /** `p` and every directory above it */
@@ -106,34 +111,49 @@ function chain(p: string): string[] {
 }
 
 /** What is refused or too wide, compared by identity (dev + inode) as well as by name: a path alias (macOS `/System/Volumes/Data/...`) has the same identity */
-interface Area {
+export interface Area {
   home: string;
   dataDir: string | null;
   /** The home directory and every directory above it */
   wideIds: Set<string>;
+  /** The refused folders of the home directory this area counts (HOME_REFUSED, less the ones the caller let through) */
+  refusedDirs: string[];
   /** The data directory and the existing refused folders of the home directory */
   refusedIds: Set<string>;
 }
 
-function areaOf(env: SourceEnv): Area | null {
+/** Folders of HOME_REFUSED a folder the user added on the Settings page may still read: `~/.claude` holds rules and skills people want to read */
+export const USER_DIR_ALLOWED: readonly string[] = [".claude"];
+
+/** The refusal area of `env`; `except` names HOME_REFUSED entries that are not refused (USER_DIR_ALLOWED for a folder the user added) */
+export function areaOf(env: SourceEnv, except: readonly string[] = []): Area | null {
   const home = realOf(env.home);
   if (!home) return null;
   const dataDir = env.dataDir === undefined ? null : (realOf(env.dataDir) ?? env.dataDir);
+  const refusedDirs = HOME_REFUSED.filter((d) => !except.includes(d));
   const ids = (paths: string[]): Set<string> => new Set(paths.map(statOf).filter((s): s is Stats => s !== null).map(idOf));
-  return { home, dataDir, wideIds: ids(chain(home)), refusedIds: ids([...(dataDir === null ? [] : [dataDir]), ...HOME_REFUSED.map((d) => join(home, d))]) };
+  return { home, dataDir, wideIds: ids(chain(home)), refusedDirs, refusedIds: ids([...(dataDir === null ? [] : [dataDir]), ...refusedDirs.map((d) => join(home, d))]) };
 }
 
 /** `/`, the home directory, or a directory above it: a root there would hold everything the user has */
-const isWide = (p: string, area: Area): boolean => {
+export const isWide = (p: string, area: Area): boolean => {
   const st = statOf(p);
   return p === sep || p === area.home || under(area.home, p) || (st !== null && area.wideIds.has(idOf(st)));
 };
 
+/** `/` or a directory above the home directory (the home directory itself is not: a folder the user adds may be their home) */
+export const isAboveHome = (p: string, area: Area): boolean => {
+  if (p === sep || under(area.home, p)) return true;
+  const st = statOf(p);
+  const home = statOf(area.home);
+  return st !== null && area.wideIds.has(idOf(st)) && (home === null || idOf(home) !== idOf(st));
+};
+
 /** A place a document never reads from: the server's data directory and the home directory's own config / credential folders */
-function refusedArea(real: string, area: Area): boolean {
+export function refusedArea(real: string, area: Area): boolean {
   const low = fold(real);
   const inside = (base: string): boolean => low === fold(base) || under(low, fold(base));
-  if ((area.dataDir !== null && inside(area.dataDir)) || HOME_REFUSED.some((d) => inside(join(area.home, d)))) return true;
+  if ((area.dataDir !== null && inside(area.dataDir)) || area.refusedDirs.some((d) => inside(join(area.home, d)))) return true;
   return chain(real).some((d) => {
     const st = statOf(d);
     return st !== null && area.refusedIds.has(idOf(st));
@@ -144,7 +164,7 @@ function refusedArea(real: string, area: Area): boolean {
  * The nearest directory at or above `dir` that holds a `.git` (a directory, or the file of a worktree) owned by the server's user. Null when there is none; git is not run.
  * The walk stops at a directory that another user owns or that anyone can write to (`/tmp` is sticky: a `.git` planted there must not widen the root)
  */
-function repoRoot(dir: string): string | null {
+export function repoRoot(dir: string): string | null {
   const uid = process.getuid?.();
   for (let d = dir; ; d = dirname(d)) {
     const st = statOf(d);
@@ -189,6 +209,19 @@ export function readLines(real: string, candidate: string = real, afterOpen?: ()
   }
 }
 
+/**
+ * The real working directory of a session in `cwd` and the root its documents may read from: the repository above it, or the cwd itself when there is none,
+ * when the repository would be `/`, the home directory or above it, or when its `.git` or a directory on the way is not the server user's own or is writable by anyone.
+ * Null when the cwd is not an absolute path to an existing directory, is wide, or lies in a refused area. Used by GET /api/source and GET /api/files
+ */
+export function projectRoot(cwd: string, area: Area): { cwd: string; root: string } | null {
+  if (!cwd || !isAbsolute(cwd)) return null;
+  const realCwd = realOf(cwd);
+  if (!realCwd || !statOf(realCwd)?.isDirectory() || isWide(realCwd, area) || refusedArea(realCwd, area)) return null;
+  const root = repoRoot(realCwd) ?? realCwd;
+  return { cwd: realCwd, root: isWide(root, area) ? realCwd : root };
+}
+
 export interface SourceSnippet {
   /** Relative to the root the file was found under, `/`-separated */
   path: string;
@@ -210,13 +243,11 @@ export interface SourceSnippet {
  * A `line` past the end of a candidate goes on to the next candidate.
  */
 export function readSource(cwd: string, written: string, line: number, end: number | undefined, env: SourceEnv): SourceSnippet | null {
-  if (!cwd || !isAbsolute(cwd) || !written || written.length > 1024 || written.includes("\0")) return null;
+  if (!written || written.length > 1024 || written.includes("\0")) return null;
   const area = areaOf(env);
-  const realCwd = realOf(cwd);
-  if (!area || !realCwd || !statOf(realCwd)?.isDirectory() || isWide(realCwd, area)) return null;
-  if (refusedArea(realCwd, area) || isDenied(written, !isAbsolute(written))) return null;
-  let root = repoRoot(realCwd) ?? realCwd;
-  if (isWide(root, area)) root = realCwd;
+  const project = area && projectRoot(cwd, area);
+  if (!area || !project || isDenied(written, !isAbsolute(written))) return null;
+  const { cwd: realCwd, root } = project;
   const candidates = isAbsolute(written) ? [written] : [join(realCwd, written), join(root, written)];
   for (const candidate of [...new Set(candidates)]) {
     const real = realOf(candidate);

@@ -1,7 +1,7 @@
 // Settings: GET / PUT /api/settings, <data-dir>/config.json, live application (recap watcher, Codex bridge, terminal delivery), GET /settings.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS, Settings, type Decision } from "../../src/contract.js";
@@ -476,4 +476,93 @@ test("claude.message_delivery: on by default, read from config.json, a bad value
   assert.equal((await getSettings(bad)).claude.message_delivery, true);
   const missing = await boot({ config: JSON.stringify({ lang: "ja" }) });
   assert.equal((await getSettings(missing)).claude.message_delivery, true);
+});
+
+// ---- files (Read access) ----
+
+const guiCookie = async (env: Env): Promise<string> => ((await fetch(env.url + "/")).headers.get("set-cookie") ?? "").split(";")[0]!;
+const putAsGui = (env: Env, cookie: string, body: unknown) => fetch(env.url + "/api/settings", { method: "PUT", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
+const withFiles = (files: { repo: boolean; dirs: string[] }): Settings => ({ ...structuredClone(DEFAULT_SETTINGS), files });
+
+test("files: defaults (repo on, no folders); a config.json without files reads; bad values fall back", async () => {
+  assert.deepEqual(DEFAULT_SETTINGS.files, { repo: true, dirs: [] });
+  const old = await boot({ config: JSON.stringify({ lang: "ja", theme: "dark" }) });
+  assert.deepEqual((await getSettings(old)).files, { repo: true, dirs: [] });
+  const bad = await boot({ config: JSON.stringify({ files: { repo: "no", dirs: ["rel/x", 3, "/abs", "/abs"] } }) });
+  assert.deepEqual((await getSettings(bad)).files, { repo: true, dirs: ["/abs"] });
+});
+
+test("files: the GUI saves real paths (~/ expanded, duplicates merged); a PUT without files keeps them; a Bearer cannot change them (403) but may send them unchanged", async () => {
+  const env = await boot();
+  const cookie = await guiCookie(env);
+  const docs = join(env.home, "docs");
+  mkdirSync(docs);
+  const other = tmp();
+  const r = await putAsGui(env, cookie, withFiles({ repo: false, dirs: ["~/docs", docs, other + "/"] }));
+  assert.equal(r.status, 200, await r.clone().text());
+  const saved = { repo: false, dirs: [realpathSync(docs), realpathSync(other)] };
+  assert.deepEqual(((await r.json()) as Settings).files, saved);
+  assert.deepEqual(JSON.parse(readFileSync(configPath(env.dir), "utf8")).files, saved);
+
+  // an older GUI tab or a hook sends the settings without files: they stay
+  const { files: _drop, ...noFiles } = withFiles(saved);
+  const keep = await put(env, { ...noFiles, theme: "dark" });
+  assert.equal(keep.status, 200, await keep.clone().text());
+  assert.deepEqual((await getSettings(env)).files, saved);
+  assert.equal((await getSettings(env)).theme, "dark");
+
+  // a Bearer may send the same value, but not a different one (nor a different repo switch)
+  assert.equal((await put(env, { ...withFiles(saved), theme: "light" })).status, 200);
+  for (const files of [{ repo: false, dirs: [] }, { repo: true, dirs: saved.dirs }]) {
+    const no = await put(env, withFiles(files));
+    assert.equal(no.status, 403);
+    assert.deepEqual(await no.json(), { error: "files can only be changed from the GUI" });
+  }
+  assert.deepEqual((await getSettings(env)).files, saved);
+});
+
+test("files: a folder that cannot be added is a 400 with its reason, and nothing is saved", async () => {
+  const env = await boot();
+  const cookie = await guiCookie(env);
+  mkdirSync(join(env.home, ".ssh"));
+  mkdirSync(join(env.home, "proj", ".git"), { recursive: true });
+  writeFileSync(join(env.home, "file.txt"), "x");
+  const ok = tmp();
+  const many = Array.from({ length: 51 }, (_, i) => {
+    const d = join(ok, `d${i}`);
+    mkdirSync(d);
+    return d;
+  });
+  const cases: Array<[string[], string, string]> = [
+    [["/"], "/", "too_wide"],
+    [[join(env.home, "..")], join(env.home, ".."), "too_wide"],
+    [[ok, join(env.home, "nope")], join(env.home, "nope"), "missing"],
+    [["relative/dir"], "relative/dir", "missing"],
+    [["~/file.txt"], "~/file.txt", "not_a_folder"],
+    [["~/.ssh"], "~/.ssh", "refused"],
+    [[join(env.home, "proj", ".git")], join(env.home, "proj", ".git"), "refused"],
+    [[env.dir], env.dir, "refused"], // the data directory
+    [many, many[50]!, "too_many"],
+  ];
+  for (const [dirs, path, reason] of cases) {
+    const r = await putAsGui(env, cookie, withFiles({ repo: true, dirs }));
+    assert.equal(r.status, 400, `${path} ${reason}`);
+    assert.deepEqual(await r.json(), { error: "invalid folder", path, reason });
+  }
+  assert.deepEqual((await getSettings(env)).files, DEFAULT_SETTINGS.files);
+  // home itself, ~/.claude/rules and 50 folders are fine
+  mkdirSync(join(env.home, ".claude", "rules"), { recursive: true });
+  const fine = await putAsGui(env, cookie, withFiles({ repo: true, dirs: ["~", "~/.claude/rules"] }));
+  assert.equal(fine.status, 200, await fine.clone().text());
+  assert.deepEqual(((await fine.json()) as Settings).files.dirs, [realpathSync(env.home), realpathSync(join(env.home, ".claude", "rules"))]);
+  assert.equal((await putAsGui(env, cookie, withFiles({ repo: true, dirs: many.slice(0, 50) }))).status, 200);
+  // a saved folder that has gone since does not stop removing another one (it is kept as saved; GET /api/files skips it)
+  const saved = many.slice(0, 50).map((d) => realpathSync(d));
+  rmSync(many[0]!, { recursive: true });
+  const removed = await putAsGui(env, cookie, withFiles({ repo: true, dirs: saved.slice(0, 49) }));
+  assert.equal(removed.status, 200, await removed.clone().text());
+  assert.deepEqual(((await removed.json()) as Settings).files.dirs, saved.slice(0, 49));
+  // spelled differently from the saved entry, it is checked again
+  const again = await putAsGui(env, cookie, withFiles({ repo: true, dirs: [many[0]!] }));
+  assert.deepEqual(await again.json(), { error: "invalid folder", path: many[0], reason: "missing" });
 });
