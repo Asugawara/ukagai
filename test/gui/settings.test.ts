@@ -3,7 +3,7 @@
 import { after, before, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -178,8 +178,8 @@ function gui(name: string, fn: (t: TestContext) => Promise<void>) {
   });
 }
 
-const PANE_IDS = ["general", "notifications", "plans", "checkpoints", "skill"];
-const FIELDSET_PANE: Record<string, string[]> = { general: ["Display", "Claude Code"], notifications: ["Notifications"], plans: ["Plans"], checkpoints: ["Progress checkpoints (recap)"] };
+const PANE_IDS = ["general", "notifications", "plans", "checkpoints", "files", "skill"];
+const FIELDSET_PANE: Record<string, string[]> = { general: ["Display", "Claude Code"], notifications: ["Notifications"], plans: ["Plans"], checkpoints: ["Progress checkpoints (recap)"], files: ["Always read", "Added folders", "Pick a folder"] };
 /** Which panes are visible: the visible fieldset legends plus whether the skill section shows */
 const visiblePane = () => ev<{ legends: string[]; skill: boolean; hash: string; current: string | null }>(`JSON.stringify({
   legends: [...document.querySelectorAll("#form fieldset")].filter((f) => !f.hidden).map((f) => f.querySelector("legend").textContent),
@@ -191,13 +191,13 @@ const visiblePane = () => ev<{ legends: string[]; skill: boolean; hash: string; 
 gui("the sidebar: items in order, each with a Lucide icon; clicking one shows only its pane and sets the hash", async () => {
   await openSettings();
   assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#set-nav .set-nav-item")].map((a) => a.dataset.pane))`), PANE_IDS);
-  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#set-nav .set-nav-item")].map((a) => a.textContent))`), ["General", "Notifications", "Plans", "Progress checkpoints", "Skill"]);
+  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#set-nav .set-nav-item")].map((a) => a.textContent))`), ["General", "Notifications", "Plans", "Progress checkpoints", "Read access", "Skill"]);
   assert.equal(text("#set-nav .set-nav-group"), "Agent");
-  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#set-nav .set-nav-item")].map((a) => a.querySelector("svg")?.dataset.icon))`), ["settings", "bell", "file-text", "clock", "book-open"]);
+  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#set-nav .set-nav-item")].map((a) => a.querySelector("svg")?.dataset.icon))`), ["settings", "bell", "file-text", "clock", "folder", "book-open"]);
   assert.equal(ev<string>(`document.querySelector("#back svg")?.dataset.icon`), "chevron-left");
   // General is the default pane, and the other fieldsets stay in the DOM
   assert.deepEqual(visiblePane(), { legends: ["Display", "Claude Code"], skill: false, hash: "", current: "general" });
-  assert.equal(ev<number>(`document.querySelectorAll("#form fieldset").length`), 5);
+  assert.equal(ev<number>(`document.querySelectorAll("#form fieldset").length`), 8);
   for (const id of PANE_IDS) {
     clickEl(`#set-nav [data-pane="${id}"]`);
     await waitFor(`hash #${id}`, `location.hash === "#${id}"`);
@@ -513,14 +513,14 @@ gui("the page renders in en and ja; the language select re-renders it and saves"
   assert.equal(ev<string>("document.documentElement.dataset.lang"), "en");
   assert.equal(text("#set-title"), "Settings");
   assert.equal(ev<string>("document.title"), "ukagai · Settings");
-  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#form legend")].map((l) => l.textContent))`), ["Display", "Progress checkpoints (recap)", "Plans", "Notifications", "Claude Code"]);
+  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#form legend")].map((l) => l.textContent))`), ["Display", "Progress checkpoints (recap)", "Plans", "Notifications", "Claude Code", "Always read", "Added folders", "Pick a folder"]);
   assert.equal(text("#back"), "Back");
   assert.equal(ev<string>(`document.querySelector("#back").getAttribute("href")`), "/");
   setControl("#lang", "ja", "change");
   await waitFor("page in ja", `document.querySelector("#set-title").textContent === "設定"`);
   assert.equal(ev<string>("document.documentElement.dataset.lang"), "ja");
   assert.equal(ev<string>("document.documentElement.lang"), "ja");
-  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#form legend")].map((l) => l.textContent))`), ["表示", "進捗チェック(recap)", "プラン", "通知", "Claude Code"]);
+  assert.deepEqual(ev<string[]>(`JSON.stringify([...document.querySelectorAll("#form legend")].map((l) => l.textContent))`), ["表示", "進捗チェック(recap)", "プラン", "通知", "Claude Code", "いつも読む", "追加したフォルダ", "フォルダを選ぶ"]);
   await waitFor("saved", `(async () => 1)() && document.querySelector("#status").textContent === "保存しました"`);
   assert.equal((await getSettings()).lang, "ja");
   // The server renders the next load in ja from the start, and the main GUI follows
@@ -829,4 +829,119 @@ gui("a message-delivery answer: the toast says it will arrive as a message; late
     await post(`/api/sessions/${second.sid}/inbox/release`, { owner, item_id: second.id, drop: "interrupted" });
   }
   await waitFor("lost toast", toast(`t.textContent.endsWith(": could not be delivered (interrupted)")`));
+});
+
+
+// ---- Read access (files.repo, files.dirs, the folder picker) ----
+/** The folders of files.dirs as the server holds them. A Bearer cannot change `files`, so the tests go through the page (cookie) */
+const savedDirs = async (): Promise<string[]> => (await getSettings() as Settings & { files: { dirs: string[] } }).files.dirs;
+const resetFiles = () => ev(`fetch("/api/settings", { credentials: "same-origin" }).then((r) => r.json()).then((s) => fetch("/api/settings", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s, files: { repo: true, dirs: [] } }) })).then((r) => r.status)`);
+const dirRows = () => ev<string[]>(`JSON.stringify([...document.querySelectorAll(".set-path-row code")].map((c) => c.textContent))`);
+const crumbText = () => text("#fp-crumbs");
+const pickRows = () => ev<string[]>(`JSON.stringify([...document.querySelectorAll("#fp-list .set-dir")].map((e) => e.dataset.name))`);
+const clickDir = (name: string) => ev(`(document.querySelector('#fp-list .set-dir[data-name=${JSON.stringify(name)}]').click(), "ok")`);
+
+function makeTree(): string {
+  const real = realpathSync(home);
+  for (const d of ["notes/deep/leaf", "notes/deep/other", ".ssh", ".stash"]) mkdirSync(join(real, d), { recursive: true });
+  return real;
+}
+
+gui("Read access: the pane lists the fixed places and the repository switch, and the added folders start empty", async () => {
+  await resetFiles();
+  ab("open", `${base}/settings?r=${++seq}#files`); // a new query: the page loads again (a hash-only change would keep the old listing)
+  await waitFor("files pane", `document.querySelector('#fp-box .set-crumbs')`);
+  assert.equal(text("#pane-title"), "Read access");
+  assert.ok(text(".set-pane-lede.on").startsWith("Footnote Markdown, images and HTML are read from the folders listed here."));
+  assert.deepEqual(visiblePane().legends, ["Always read", "Added folders", "Pick a folder"]);
+  assert.equal(ev<number>(`document.querySelectorAll(".set-fixed").length`), 3);
+  assert.equal(ev<boolean>(`[...document.querySelectorAll(".set-row label")].find((l) => l.textContent.includes("repository of the session")).querySelector("input").checked`), true);
+  assert.equal(text("#files-none"), "No folder added yet.");
+  // The repository switch saves files.repo
+  ev(`(([...document.querySelectorAll(".set-row label")].find((l) => l.textContent.includes("repository of the session")).querySelector("input").click()), "ok")`);
+  await waitFor("saved", `document.querySelector("#status").textContent === "Saved"`);
+  assert.equal(((await getSettings()) as any).files.repo, false);
+  await resetFiles();
+});
+
+gui("Read access: a pasted path is added (home as ~), the × takes it away, a refused one shows its reason and keeps the text", async () => {
+  const real = makeTree();
+  ab("open", `${base}/settings?r=${++seq}#files`); // a new query: the page loads again (a hash-only change would keep the old listing)
+  await waitFor("files pane", `document.querySelector('#fp-box .set-crumbs')`);
+  setControl("#files-input", join(real, "notes"), "input");
+  clickEl("#files-add");
+  await waitFor("the row", `document.querySelectorAll(".set-path-row").length === 1`);
+  assert.deepEqual(await savedDirs(), [join(real, "notes")]);
+  await waitFor("home as ~", `document.querySelector(".set-path-row code").textContent === "~/notes"`);
+  assert.equal(ev<string>(`document.querySelector(".set-path-row code").title`), join(real, "notes"));
+  assert.equal(ev<string>(`document.getElementById("files-input").value`), "");
+
+  // Reasons of the 400: nothing is saved, the text stays for correcting
+  setControl("#files-input", join(real, "no-such"), "input");
+  clickEl("#files-add");
+  await waitFor("missing reason", `document.getElementById("files-err").textContent.includes("there is no such folder")`);
+  assert.equal(ev<string>(`document.getElementById("files-input").value`), join(real, "no-such"));
+  setControl("#files-input", "~/.ssh", "input");
+  clickEl("#files-add");
+  await waitFor("refused reason", `document.getElementById("files-err").textContent.includes("ukagai never reads this place")`);
+  assert.deepEqual(await savedDirs(), [join(real, "notes")]);
+  assert.deepEqual(dirRows(), ["~/notes"]);
+
+  clickEl(".set-path-row .set-x");
+  await waitFor("row gone", `document.querySelectorAll(".set-path-row").length === 0`);
+  assert.deepEqual(await savedDirs(), []);
+  assert.equal(text("#files-none"), "No folder added yet.");
+});
+
+gui("Read access: the picker goes two levels down and adds the folder; a refused row cannot be pressed; hidden folders come with the switch", async () => {
+  const real = makeTree();
+  await resetFiles();
+  ab("open", `${base}/settings?r=${++seq}#files`); // a new query: the page loads again (a hash-only change would keep the old listing)
+  await waitFor("home listing", `document.querySelector('#fp-list .set-dir[data-name="notes"]')`);
+  assert.equal(crumbText(), "~");
+  assert.ok(!pickRows().includes(".stash"), "hidden folders stay out at first");
+  assert.ok(pickRows().includes(".ssh") === false);
+  ev(`(document.getElementById("fp-hidden").click(), "ok")`);
+  await waitFor("hidden shown", `document.querySelector('#fp-list .set-dir[data-name=".stash"]')`);
+  // A refused folder is a plain row, not a button, with the note "Not read"; pressing it does nothing
+  const ssh = ev<{ tag: string; note: string }>(`JSON.stringify({ tag: document.querySelector('#fp-list .set-dir[data-name=".ssh"]').tagName, note: document.querySelector('#fp-list .set-dir[data-name=".ssh"] .set-dir-note').textContent })`);
+  assert.deepEqual(ssh, { tag: "DIV", note: "Not read" });
+  clickDir(".ssh");
+  await sleep(300);
+  assert.equal(crumbText(), "~");
+  // The hidden switch survives the re-render a save causes (it lives outside the DOM)
+  clickDir("notes");
+  await waitFor("notes", `document.getElementById("fp-crumbs").textContent === "~/notes"`);
+  clickDir("deep");
+  await waitFor("deep", `document.getElementById("fp-crumbs").textContent === "~/notes/deep"`);
+  assert.deepEqual(pickRows(), ["leaf", "other"]);
+  clickEl("#fp-add");
+  await waitFor("added", `document.querySelectorAll(".set-path-row").length === 1 && document.getElementById("fp-added")`);
+  assert.deepEqual(await savedDirs(), [join(real, "notes", "deep")]);
+  assert.deepEqual(dirRows(), ["~/notes/deep"]);
+  assert.equal(ev<boolean>(`!document.getElementById("fp-add")`), true);
+  assert.equal(text("#fp-added"), "Added");
+  assert.equal(crumbText(), "~/notes/deep"); // the position survived the re-render
+  assert.equal(ev<boolean>(`document.getElementById("fp-hidden").checked`), true);
+  // A crumb goes back up; the folder is no longer "Added" there
+  ev(`([...document.querySelectorAll("#fp-crumbs button")].find((b) => b.textContent === "notes").click(), "ok")`);
+  await waitFor("back at notes", `document.getElementById("fp-crumbs").textContent === "~/notes" && document.getElementById("fp-add")`);
+  await resetFiles();
+});
+
+gui("Read access: in Japanese the pane is 閲覧権限管理 and a refused folder reads 読まない", async () => {
+  makeTree();
+  await resetFiles();
+  await putSettings((n) => { n.lang = "ja"; });
+  ab("open", `${base}/settings?r=${++seq}#files`); // a new query: the page loads again (a hash-only change would keep the old listing)
+  await waitFor("files pane", `document.querySelector('#fp-box .set-crumbs')`);
+  assert.equal(text("#pane-title"), "閲覧権限管理");
+  assert.ok(text(".set-pane-lede.on").startsWith("脚注の Markdown、画像、HTML を、ここにあるフォルダから読みます。"));
+  assert.deepEqual(visiblePane().legends, ["いつも読む", "追加したフォルダ", "フォルダを選ぶ"]);
+  ev(`(document.getElementById("fp-hidden").click(), "ok")`);
+  await waitFor("ssh row", `document.querySelector('#fp-list .set-dir[data-name=".ssh"]')`);
+  assert.equal(text('#fp-list .set-dir[data-name=".ssh"] .set-dir-note'), "読まない");
+  setControl("#files-input", "/no/such/place", "input");
+  clickEl("#files-add");
+  await waitFor("reason in Japanese", `document.getElementById("files-err").textContent.includes("そのフォルダはありません")`);
 });

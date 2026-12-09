@@ -3,7 +3,7 @@
 import { after, before, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -227,4 +227,49 @@ gui("a file that cannot be read shows one not-found line and keeps the footnote;
   assert.equal(count(".md-peek .md-peek-body"), 0);
   assert.equal(text(`${BG} .fn-def[data-fn="1"] .fn-text`).includes("is gone"), true);
   await waitFor("image reported missing", `document.querySelector("${BG} .img-missing")`);
+});
+
+/** Empty files.dirs again (a Bearer cannot change `files`, so this goes through the page's cookie) */
+const resetFiles = () => ev(`fetch("/api/settings", { credentials: "same-origin" }).then((r) => r.json()).then((s) => fetch("/api/settings", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s, files: { repo: true, dirs: [] } }) })).then((r) => r.status)`);
+
+gui("a file in a folder outside the readable ones: the box offers the folder (home as ~) and the settings link; the button allows it and the text appears; a Japanese folder name still gets its ›", async () => {
+  const real = realpathSync(home);
+  const dir = join(real, "outdocs", "日本語のメモ");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "menu.md"), "# Menu of the day\n\nsoup\n");
+  await resetFiles();
+  await seedDoc(doc(`[^1]: ${join(dir, "menu.md")}\n[^2]: \`${join(dir, "menu.md")}\``), QUESTION);
+  await waitFor("footnotes", `document.querySelectorAll("${BG} .fn-def").length === 2`, 15000);
+  // the bare path (the second footnote has it in backticks) got its chip and ›: the folder name is not ASCII
+  assert.equal(count(`${BG} .fn-def[data-fn='1'] .fr-toggle[data-md]`), 1);
+  assert.equal(count(`${BG} .fn-def[data-fn='2'] .fr-toggle[data-md]`), 1);
+  ev(`document.querySelector("${BG} .fn-def[data-fn='1'] .fr-toggle").click(), "ok"`);
+  await waitFor("outside box", `document.querySelector(".md-peek.outside .md-peek-allow")`);
+  assert.equal(text(".md-peek .md-peek-note"), "It is outside the folders ukagai may read.");
+  assert.equal(text(".md-peek .md-peek-allow"), "Allow reading ~/outdocs/日本語のメモ");
+  assert.equal(ev<string>(`document.querySelector(".md-peek .md-peek-link").getAttribute("href")`), "/settings#files");
+  assert.equal(text(".md-peek .md-peek-link"), "Open Read access");
+  ev(`document.querySelector(".md-peek .md-peek-allow").click(), "ok"`);
+  await waitFor("the text", `document.querySelector(".md-peek .md-peek-body h1")?.textContent === "Menu of the day"`);
+  assert.equal(count(".md-peek.outside"), 0);
+  assert.equal(count(".md-peek"), 1);
+  const dirs = ev<string[]>(`fetch("/api/settings", { credentials: "same-origin" }).then((r) => r.json()).then((s) => JSON.stringify(s.files.dirs))`);
+  assert.deepEqual(dirs, [dir]);
+  // the closed rows read the file too (heading and lines)
+  await waitFor("summaries", `document.querySelectorAll("${BG} .fn-md-meta").length === 2 && [...document.querySelectorAll("${BG} .fn-md-meta")].every((e) => e.textContent.startsWith("Menu of the day"))`);
+  await resetFiles();
+});
+
+gui("a file in a place ukagai never reads gets the plain not-found line and no button", async () => {
+  const real = realpathSync(home);
+  mkdirSync(join(real, ".ssh"), { recursive: true });
+  writeFileSync(join(real, ".ssh", "notes.md"), "# secret\n");
+  await resetFiles();
+  await seedDoc(doc(`[^1]: \`${join(real, ".ssh", "notes.md")}\``), QUESTION);
+  await waitFor("footnotes", `document.querySelectorAll("${BG} .fn-def").length === 1`, 15000);
+  ev(`document.querySelector("${BG} .fn-def[data-fn='1'] .fr-toggle").click(), "ok"`);
+  await waitFor("not found", `document.querySelector(".md-peek.missing")`);
+  assert.equal(text(".md-peek.missing").startsWith("Not found. The file is missing, inside a folder that holds secrets"), true);
+  assert.equal(count(".md-peek .md-peek-allow"), 0);
+  assert.equal(count(".md-peek .md-peek-link"), 0);
 });

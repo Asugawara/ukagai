@@ -537,6 +537,34 @@ html:has(> body.settings-page) { scrollbar-gutter: stable; }
 .set input[type=number] { width: 7em; }
 .set button { font: inherit; font-size: 12px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
 .set button:disabled { color: var(--muted); background: var(--code); border-style: dashed; cursor: default; }
+/* Read access pane: fixed places, added folders, the paste box, the folder picker */
+.set-fixed { justify-content: flex-start; }
+.set-fixed code, .set-path-row code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+.set-lock { margin-left: auto; font-size: 12px; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
+.set-path-row code { flex: 1 1 0; min-width: 0; }
+.set .set-x { flex: none; width: 26px; height: 24px; padding: 0; line-height: 1; font-size: 15px; }
+.set-addbar { display: flex; gap: 8px; flex: 1 1 100%; }
+.set-addbar input { flex: 1 1 auto; min-width: 0; }
+.set .set-mono, .set input.set-mono { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.set .primary { border-color: var(--accent); font-weight: 600; }
+.set-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: 13px; padding: 6px 0 8px; }
+.set .set-crumb { font-size: 13px; padding: 1px 6px; border-color: transparent; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.set .set-crumb:hover { background: var(--accent-bg); }
+.set-crumb.here { font-weight: 600; padding: 1px 6px; }
+.set-crumb-sep { color: var(--fg); }
+.set-tree { border: 1px solid var(--line); border-radius: 6px; max-height: 240px; overflow: auto; background: var(--bg); }
+.set-tree > .set-help { padding: 8px 10px; }
+.set .set-dir, .set-dir { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 5px 10px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; text-align: left; }
+.set-tree > :first-child { border-top: 0; }
+.set .set-dir:hover { background: var(--accent-bg); }
+.set .set-dir:focus-visible, .set .set-crumb:focus-visible, .set .set-x:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.set-dir svg { width: 15px; height: 15px; flex: none; }
+.set-dir-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-dir-note { flex: none; font-size: 12px; color: var(--fg); }
+.set-dir.refused { background: var(--code); font-style: italic; cursor: not-allowed; }
+.set-pickbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 13px; }
+.set-added { font-size: 12px; font-weight: 600; border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.set-picker .set-help, .set-picker .set-err { margin-top: 6px; }
 .set-status { position: fixed; right: 16px; bottom: 14px; font-size: 12px; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .set-status.on { opacity: 1; }
 .set-status.err { color: var(--red); border-color: var(--red); }
@@ -597,6 +625,11 @@ html:has(> body.settings-page) { scrollbar-gutter: stable; }
 .md-peek-btn:hover, .md-peek-btn:focus-visible { border-color: var(--accent); background: var(--accent-bg); }
 .md-peek-body { max-height: 18em; overflow: auto; padding: 6px 12px; }
 .md-peek-body :is(h1, h2, h3, h4, h5, h6) { font-size: 13px; margin: 8px 0 4px; }
+.md-peek-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.md-peek-link { color: var(--accent); font-size: 12px; text-underline-offset: 2px; }
+.md-peek-note { margin: 0; }
+.md-peek-err { margin: 6px 0 0; color: var(--red); }
+.md-peek-err:empty { display: none; }
 .md-peek.overflows::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.2em; pointer-events: none; background: linear-gradient(transparent, var(--panel)); }
 .overlay-card.mdfull { width: min(860px, 100%); padding: 0; }
 .overlay-card.mdfull .frame-bar { position: sticky; top: 0; z-index: 1; background: var(--panel); }
