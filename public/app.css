@@ -537,11 +537,8 @@ html:has(> body.settings-page) { scrollbar-gutter: stable; }
 .set input[type=number] { width: 7em; }
 .set button { font: inherit; font-size: 12px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
 .set button:disabled { color: var(--muted); background: var(--code); border-style: dashed; cursor: default; }
-/* Read access pane: fixed places, added folders, the paste box, the folder picker */
-.set-fixed { justify-content: flex-start; }
-.set-fixed code, .set-path-row code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
-.set-lock { margin-left: auto; font-size: 12px; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
-.set-path-row code { flex: 1 1 0; min-width: 0; }
+/* Read access pane: added folders, the paste box, the folder picker */
+.set-path-row code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; flex: 1 1 0; min-width: 0; }
 .set .set-x { flex: none; width: 26px; height: 24px; padding: 0; line-height: 1; font-size: 15px; }
 .set-addbar { display: flex; gap: 8px; flex: 1 1 100%; }
 .set-addbar input { flex: 1 1 auto; min-width: 0; }
@@ -628,6 +625,8 @@ html:has(> body.settings-page) { scrollbar-gutter: stable; }
 .md-peek-body :is(h1, h2, h3, h4, h5, h6) { font-size: 13px; margin: 8px 0 4px; }
 .md-peek-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
 .md-peek-link { color: var(--accent); font-size: 12px; text-underline-offset: 2px; }
+/* The icon of the box's button and link: on the text's line, with a small gap before the text */
+.md-peek-btn svg, .md-peek-link svg { display: inline-block; width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
 .md-peek-note { margin: 0; }
 .md-peek-err { margin: 6px 0 0; color: var(--red); }
 .md-peek-err:empty { display: none; }

@@ -151,7 +151,7 @@ async function browserToggle(box, err) {
   save((n) => { n.notify.browser = box.checked; }, (m) => { err.textContent = m; });
 }
 
-// ---- the Read access pane (files.repo, files.dirs; the folder picker is GET /api/dirs) ----
+// ---- the Read access pane (files.dirs; the folder picker is GET /api/dirs) ----
 // Kept outside the DOM: render() rebuilds #form on every save / SSE / reconnect, and none of this may jump back
 const fp = {
   home: null, // the home directory (the real path), known from the first listing
@@ -164,7 +164,7 @@ const fp = {
   pickErr: "", // the reason "Add this folder" was refused
   seq: 0, // the newest listing request: an older answer is dropped
 };
-const filesOf = () => s.files ?? { repo: true, dirs: [] };
+const filesOf = () => s.files ?? { dirs: [] };
 /** The home directory as `~` (a path inside it as `~/…`) */
 const tilde = (p) => (fp.home && p === fp.home ? "~" : fp.home && p.startsWith(`${fp.home}/`) ? `~${p.slice(fp.home.length)}` : p);
 
@@ -190,7 +190,7 @@ async function loadDir(path) {
 
 /** Add a folder (as typed, or the real path of a picked one). `onError(message)` shows why it was refused */
 function addDir(raw, onError) {
-  save((n) => { n.files = { ...(n.files ?? { repo: true }), dirs: [...(n.files?.dirs ?? []), raw] }; }, onError);
+  save((n) => { n.files = { dirs: [...(n.files?.dirs ?? []), raw] }; }, onError);
 }
 
 function dirRow(dir) {
@@ -261,17 +261,11 @@ function fillPicker(box) {
 }
 
 function filesFieldsets() {
-  const fixed = (label, code) => el("div", { class: "set-row set-fixed" }, el("span", { class: "set-fixed-name", text: label }), code ? el("code", { text: code }) : null, el("span", { class: "set-lock", text: t("set_files_fixed") }));
   const list = filesOf().dirs;
   const box = el("div", { class: "set-picker", id: "fp-box" });
   fillPicker(box);
   if (fp.view === null) loadDir(null);
   return [
-    fieldset("files", t("set_g_files_fixed"),
-      fixed(t("set_files_scratch"), "<tmp>/claude-*/…/scratchpad/"),
-      fixed(t("set_files_plans"), "~/.claude/plans/"),
-      fixed(t("set_files_data"), ""),
-      toggle(t("set_files_repo"), t("set_files_repo_help"), () => filesOf().repo, (n, v) => { n.files = { ...(n.files ?? { dirs: [] }), repo: v }; })),
     fieldset("files", t("set_g_files_dirs"),
       ...(list.length ? list.map(dirRow) : [el("p", { class: "set-help", id: "files-none", text: t("set_files_none") })]),
       pasteBox()),

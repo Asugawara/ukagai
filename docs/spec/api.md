@@ -358,8 +358,7 @@ The settings page (`/settings`) edits `<data-dir>/config.json` through these two
     "message_delivery": true         // false: no answer is delivered as a message by the ukagai mod; the hook waits for it (long-poll). Read when a decision is registered; a PUT / config.json without this group reads as true (the one default is DEFAULT_CLAUDE_SETTINGS in src/contract.ts)
   },
   "files": {                         // Read access: where GET /api/files may also read (below). A config.json without this group reads as the default
-    "repo": true,                    // true: a decision's documents may read from its session's repository root, and relative paths also try the session's cwd and that root
-    "dirs": []                       // folders the user added: real absolute paths, at most 50
+    "dirs": []                       // folders the user added: real absolute paths, at most 50. A stale `repo` key in config.json or a PUT is ignored
   }
 }
 ```
@@ -420,9 +419,9 @@ Cookie or Bearer. `POST` body `{ "mtime": "<ISO>" }` (the `mtime` the human actu
 **Read access.** `path` may start with `~/` (the home directory is put in; images, HTML and Markdown alike). Beyond the fixed roots below (unchanged, tried first), the settings' `files` (`GET /api/settings`) open two more places, for `decision` and, for the added folders only, `plan`:
 
 - **Added folders** (`files.dirs`): the real path must be a regular file under the folder, outside the refused places (as for `PUT /api/settings`, `~/.claude` not refused) and pass the name rules of `GET /api/source` for an absolute path (no `.git` `.ssh` `.aws` `.gnupg` segment, no file named as a secret, such as `credentials.png`). A folder that would not pass the `PUT` check any more (gone, now a file, hand-edited into `config.json`) is skipped.
-- **The session's repository** (`files.repo` on and the decision's session has a `cwd`): the root of `GET /api/source` (the repository above `cwd`, or `cwd` itself; never `/`, home or above) with the same refusals: the refused areas (`~/.claude` included) and the name rules relative to the root (a dot-folder outside the allowlist, a `.env`, …). The plan drawer (`plan=`) has no session, so neither `cwd` nor the repository is used there.
+- **The session's repository** (whenever the decision's session has a `cwd`): the root of `GET /api/source` (the repository above `cwd`, or `cwd` itself; never `/`, home or above) with the same refusals: the refused areas (`~/.claude` included) and the name rules relative to the root (a dot-folder outside the allowlist, a `.env`, …). The plan drawer (`plan=`) has no session, so neither `cwd` nor the repository is used there.
 
-A relative path is tried against, in order: the document's directory, `<session.scratchpad_dir>/ukagai` (plan documents, above), then with `files.repo` on the session's real `cwd` and its repository root. Each candidate is checked against the fixed roots, then the added folders, then the repository. The size and type limits are unchanged. A page's rewritten relative references (`tag=`) carry the same `decision=` / `plan=`, so they resolve within the same places.
+A relative path is tried against, in order: the document's directory, `<session.scratchpad_dir>/ukagai` (plan documents, above), then the session's real `cwd` and its repository root (when the session has a `cwd`). Each candidate is checked against the fixed roots, then the added folders, then the repository. The size and type limits are unchanged. A page's rewritten relative references (`tag=`) carry the same `decision=` / `plan=`, so they resolve within the same places.
 
 **`outside`.** When nothing can be served, a GUI request (the cookie alone: no Bearer, no valid `tag`) gets 404 `{ "error": "not found", "outside": "<real folder of the file>" }` if one candidate names a file that exists, has a served type and size, lies in no refused place (refused areas less `~/.claude`, the name rules, the data directory) and lies under none of the places above, and its folder would pass the `PUT /api/settings` check (not `/` or above home); the GUI can offer to add that folder. Every other 404 is the plain `{ "error": "not found" }`.
 
