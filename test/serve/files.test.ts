@@ -431,6 +431,8 @@ test("read access: an added folder serves .md / .png / .html (and the page's own
   const e = await readEnv({ dirs: [added] });
   assert.equal((await e.read(join(added, "notes", "x.md"))).status, 200);
   assert.equal((await e.read(join(added, "shot.png"))).status, 200);
+  put(join(added, "notes", "カ\u3099イド.md"), "# NFD\n"); // NFD name (U+3099 combining dakuten), read with the same NFD path as written
+  assert.equal((await e.read(join(added, "notes", "カ\u3099イド.md"))).status, 200);
   const page = await e.read(join(added, "page.html"));
   assert.equal(page.status, 200);
   const src = /<img src="([^"]+)"/.exec(await page.text())![1]!.replace(/&amp;/g, "&");

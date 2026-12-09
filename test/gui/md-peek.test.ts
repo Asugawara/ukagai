@@ -263,6 +263,23 @@ gui("a file in a folder outside the readable ones: the box offers the folder (ho
   await resetFiles();
 });
 
+gui("a bare path whose name has a decomposed dakuten (NFD, as macOS writes it) gets its › and the text opens", async () => {
+  const real = realpathSync(home);
+  const dir = join(real, "outdocs", "nfd");
+  const nfdName = "カ\u3099イド.md"; // ガイド.md with the dakuten as a combining mark (U+3099)
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, nfdName), "# Guide NFD\n\nhello\n");
+  await resetFiles();
+  await seedDoc(doc(`[^1]: ~/outdocs/nfd/${nfdName}`), QUESTION);
+  await waitFor("footnotes", `document.querySelectorAll("${BG} .fn-def").length === 1`, 15000);
+  assert.equal(count(`${BG} .fn-def[data-fn='1'] .fr-toggle[data-md]`), 1);
+  ev(`document.querySelector("${BG} .fn-def[data-fn='1'] .fr-toggle").click(), "ok"`);
+  await waitFor("outside box", `document.querySelector(".md-peek.outside .md-peek-allow")`);
+  ev(`document.querySelector(".md-peek .md-peek-allow").click(), "ok"`);
+  await waitFor("the text", `document.querySelector(".md-peek .md-peek-body h1")?.textContent === "Guide NFD"`);
+  await resetFiles();
+});
+
 gui("a file in a place ukagai never reads gets the plain not-found line and no button", async () => {
   const real = realpathSync(home);
   mkdirSync(join(real, ".ssh"), { recursive: true });
