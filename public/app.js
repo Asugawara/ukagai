@@ -479,7 +479,7 @@ const BADGE_RE = new RegExp(`^(\\s*)\\[(${BADGES.replaceAll(" ", "|")})\\][ \\t]
 // src/tui/markdown.ts fileRef is the same grammar: test/gui/fixtures/fileref-cases.json pins both
 const REF_EXT = /\.[a-z][a-z0-9]{0,5}$/i;
 const REF_ANCHOR = /^(?:~\/|\.{1,2}\/|\/)/;
-const PATH_SHAPE = /^(?:~\/|\.{1,2}\/|\/)?(?:[\p{L}\p{N}_@.+-]+\/)*[\p{L}\p{N}_@.+-]+$/u;
+const PATH_SHAPE = /^(?:~\/|\.{1,2}\/|\/)?(?:[\p{L}\p{M}\p{N}_@.+-]+\/)*[\p{L}\p{M}\p{N}_@.+-]+$/u;
 const FILEREF_TAIL = /(?::(\d+)(?:-(\d+)|:\d+)?|#L(\d+)(?:-L(\d+))?)$/;
 // A reference split for display, or null: `up` and `near` are the folders (`near`: the closest one), `base` the file name, `tail` the line part as written; `line` / `end` are numbers or null
 function fileRefParts(text) {
@@ -736,7 +736,7 @@ function mdRelativeImages(md, path) {
 }
 // Bare `/…/x.md` and `~/…/x.md` in a footnote definition become code, so they are handled like a path in backticks
 function wrapMdPaths(text) {
-  return text.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? part : part.replace(/(^|[\s（])((?:~\/|\/)(?:[\p{L}\p{N}_@.+-]+\/)*[\p{L}\p{N}_@+-][\p{L}\p{N}_@.+-]*\.md)(?![\p{L}\p{N}_/.@+-])/gu, "$1`$2`"))).join("");
+  return text.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? part : part.replace(/(^|[\s（])((?:~\/|\/)(?:[\p{L}\p{M}\p{N}_@.+-]+\/)*[\p{L}\p{N}_@+-][\p{L}\p{M}\p{N}_@.+-]*\.md)(?![\p{L}\p{M}\p{N}_/.@+-])/gu, "$1`$2`"))).join("");
 }
 
 const openPeeks = new WeakMap(); // button -> the box it opened
