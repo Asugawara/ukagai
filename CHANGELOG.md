@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.0](https://github.com/Asugawara/ukagai/compare/v0.16.0...v0.17.0) (2026-12-09)
+
+
+### Features
+
+* add the Read access settings page and an allow button for footnote files ([bb6e4c5](https://github.com/Asugawara/ukagai/commit/bb6e4c54fa516192d5ea19625b4803fb593bd659))
+* always read the asking session's repository; rename the footnote allow button and add icons ([f0804cc](https://github.com/Asugawara/ukagai/commit/f0804cc62754a50aa5746df7d95dbfb474a3ebb7))
+* let the user choose which folders ukagai may read files from ([86ca449](https://github.com/Asugawara/ukagai/commit/86ca449afba8846cd97d90b7869f2c91112d81d5))
+
+
+### Bug Fixes
+
+* accept non-ASCII folder names in TUI file references ([8784f42](https://github.com/Asugawara/ukagai/commit/8784f42a5b3db860286a8084cfe4d971f3fc991a))
+* colour links in the skill preview with the accent ([70eae90](https://github.com/Asugawara/ukagai/commit/70eae905ec572607bf1c098e16da7b3236aa5aa8))
+* drop the stray null text under the folder picker and keep the Add button on one line ([f593a6d](https://github.com/Asugawara/ukagai/commit/f593a6db504ae69350aca3f6575b83b48e196e52))
+* treat combining marks as part of a file path (decomposed dakuten) ([82ddcda](https://github.com/Asugawara/ukagai/commit/82ddcda6cd067b066d8c73f1949e250aac33c659))
+
 ## [0.16.0](https://github.com/Asugawara/ukagai/compare/v0.15.0...v0.16.0) (2026-11-30)
 
 
