@@ -562,7 +562,9 @@ test("files: a folder that cannot be added is a 400 with its reason, and nothing
   const removed = await putAsGui(env, cookie, withFiles({ repo: true, dirs: saved.slice(0, 49) }));
   assert.equal(removed.status, 200, await removed.clone().text());
   assert.deepEqual(((await removed.json()) as Settings).files.dirs, saved.slice(0, 49));
-  // spelled differently from the saved entry, it is checked again
-  const again = await putAsGui(env, cookie, withFiles({ repo: true, dirs: [many[0]!] }));
-  assert.deepEqual(await again.json(), { error: "invalid folder", path: many[0], reason: "missing" });
+  // spelled differently from the saved entry, it is checked again. The trailing slash makes the spelling differ on every platform:
+  // many[0] itself equals its real path where the temp folder is not behind a symlink (Linux /tmp), and would be kept as saved
+  const respelled = `${many[0]!}/`;
+  const again = await putAsGui(env, cookie, withFiles({ repo: true, dirs: [respelled] }));
+  assert.deepEqual(await again.json(), { error: "invalid folder", path: respelled, reason: "missing" });
 });
