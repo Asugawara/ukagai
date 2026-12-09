@@ -915,6 +915,8 @@ gui("Read access: the picker goes two levels down and adds the folder; a refused
   clickDir("deep");
   await waitFor("deep", `document.getElementById("fp-crumbs").textContent === "~/notes/deep"`);
   assert.deepEqual(pickRows(), ["leaf", "other"]);
+  assert.ok(!text("#fp-box").includes("null"), "the picker shows no stray null text");
+  assert.equal(ev<string>(`getComputedStyle(document.getElementById("files-add")).whiteSpace`), "nowrap");
   clickEl("#fp-add");
   await waitFor("added", `document.querySelectorAll(".set-path-row").length === 1 && document.getElementById("fp-added")`);
   assert.deepEqual(await savedDirs(), [join(real, "notes", "deep")]);

@@ -250,8 +250,8 @@ function fillPicker(box) {
   box.replaceChildren(
     crumbs(),
     el("div", { class: "set-tree", id: "fp-list", role: "list", "aria-label": t("set_files_list") }, ...(rows.length ? rows : [el("p", { class: "set-help", text: t("set_files_empty") })])),
-    fp.failed ? el("p", { class: "set-err", role: "alert", text: t("set_files_pick_failed") }) : null,
-    v.truncated ? el("p", { class: "set-help", id: "fp-truncated", text: t("set_files_truncated") }) : null,
+    ...(fp.failed ? [el("p", { class: "set-err", role: "alert", text: t("set_files_pick_failed") })] : []),
+    ...(v.truncated ? [el("p", { class: "set-help", id: "fp-truncated", text: t("set_files_truncated") })] : []),
     el("div", { class: "set-pickbar" },
       el("label", { for: "fp-hidden" }, hid, " ", t("set_files_hidden")),
       added
