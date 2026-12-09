@@ -77,7 +77,7 @@ export type DocumentScope = {
   /** Folders the user added on the Settings page (`files.dirs`): extra roots, each checked again here (not above home, not refused) */
   dirs?: string[];
   /**
-   * The decision session's working directory, given only when `files.repo` is on: relative paths also try it (after `fallbackDirs`) and then its repository root,
+   * The decision session's working directory, given whenever the decision's session has one: relative paths also try it (after `fallbackDirs`) and then its repository root,
    * and that root becomes an extra root under the rules of GET /api/source. Absent for `plan=` (no session)
    */
   cwd?: string;

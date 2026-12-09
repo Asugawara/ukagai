@@ -910,7 +910,7 @@ export const INSTRUCTION_PRESET_MAX_CHARS = 300;
 export const DEFAULT_CLAUDE_SETTINGS = { message_delivery: true };
 /** Most folders in `files.dirs` */
 export const READ_DIRS_MAX = 50;
-export const DEFAULT_FILES_SETTINGS: { repo: boolean; dirs: string[] } = { repo: true, dirs: [] };
+export const DEFAULT_FILES_SETTINGS: { dirs: string[] } = { dirs: [] };
 
 export const Settings = z.object({
   /** Display language of the GUI / TUI (and the language the agent writes explanations in) */
@@ -953,8 +953,6 @@ export const Settings = z.object({
    */
   files: z
     .object({
-      /** true: a decision's documents may read from its session's repository root (relative paths also try the session's cwd and that root) */
-      repo: z.boolean(),
       /** Folders the user added: real absolute paths, at most READ_DIRS_MAX */
       dirs: z.array(z.string()),
     })

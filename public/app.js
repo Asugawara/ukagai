@@ -139,7 +139,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---- Settings (GET /api/settings, SSE settings.updated; edited on /settings) ----
 // Same shape as the Settings schema in src/contract.ts. `loaded` below does not depend on it: the defaults apply until the first fetch lands
-const DEFAULT_SETTINGS = { lang: "en", theme: "system", hints: true, checkpoints: { enabled: true, codex_delay_s: 180, terminal_delivery: true }, plans: { auto_show: false, instruction_presets: [] }, notify: { sound: false, browser: false, title_badge: true }, files: { repo: true, dirs: [] } };
+const DEFAULT_SETTINGS = { lang: "en", theme: "system", hints: true, checkpoints: { enabled: true, codex_delay_s: 180, terminal_delivery: true }, plans: { auto_show: false, instruction_presets: [] }, notify: { sound: false, browser: false, title_badge: true }, files: { dirs: [] } };
 let settings = DEFAULT_SETTINGS;
 function applySettings(s) {
   const prev = settings;
@@ -681,7 +681,7 @@ async function allowDir(dir) {
 async function outsideBox(box, dir, again) {
   const home = await homeDir();
   const err = el("p", { class: "md-peek-err", role: "alert" });
-  const allow = el("button", { type: "button", class: "md-peek-btn md-peek-allow", text: t("md_allow", { dir: tildeHome(dir, home) }) });
+  const allow = el("button", { type: "button", class: "md-peek-btn md-peek-allow" }, icon("folder-check"), el("span", { class: "btn-text", text: t("md_allow", { dir: tildeHome(dir, home) }) }));
   allow.addEventListener("click", async () => {
     allow.disabled = true;
     err.textContent = "";
@@ -694,7 +694,7 @@ async function outsideBox(box, dir, again) {
       allow.disabled = false;
     }
   });
-  const manage = el("a", { class: "md-peek-link", href: "/settings#files", target: "_blank", rel: "noopener", text: t("md_manage") });
+  const manage = el("a", { class: "md-peek-link", href: "/settings#files", target: "_blank", rel: "noopener" }, icon("settings"), el("span", { class: "btn-text", text: t("md_manage") }));
   box.classList.add("missing", "outside");
   box.replaceChildren(el("p", { class: "md-peek-note", text: t("md_outside") }), el("div", { class: "md-peek-actions" }, allow, manage), err);
 }

@@ -399,7 +399,7 @@ test("a Markdown file is served raw as text/markdown from the same roots; outsid
 // ---- Read access (Settings `files`): folders the user added, the session's repository, `~/`, and `outside` ----
 
 /** A server like env(), a cookie of its GUI, `files` set through PUT /api/settings, and a question decision whose session runs in `cwd` */
-async function readEnv(files: { repo: boolean; dirs: string[] }, cwd = "/nonexistent-ukagai-cwd") {
+async function readEnv(files: { dirs: string[]; repo?: boolean }, cwd = "/nonexistent-ukagai-cwd") {
   const e = await env();
   const cookie = ((await fetch(e.url + "/")).headers.get("set-cookie") ?? "").split(";")[0]!;
   const settings = (await (await fetch(e.url + "/api/settings", { headers: { cookie } })).json()) as Record<string, unknown>;
@@ -428,7 +428,7 @@ test("read access: an added folder serves .md / .png / .html (and the page's own
   put(join(added, "shot.png"));
   put(join(added, "page.html"), '<img src="img/p.png">');
   put(join(added, "img", "p.png"));
-  const e = await readEnv({ repo: false, dirs: [added] });
+  const e = await readEnv({ dirs: [added] });
   assert.equal((await e.read(join(added, "notes", "x.md"))).status, 200);
   assert.equal((await e.read(join(added, "shot.png"))).status, 200);
   const page = await e.read(join(added, "page.html"));
@@ -443,7 +443,7 @@ test("read access: an added folder serves .md / .png / .html (and the page's own
   put(join(e.home, ".ssh", "k.md"), "# no\n");
   const setDirs = async (dirs: string[]) => {
     const settings = (await (await fetch(e.url + "/api/settings", { headers: { cookie: e.cookie } })).json()) as Record<string, unknown>;
-    const p = await fetch(e.url + "/api/settings", { method: "PUT", headers: { cookie: e.cookie, "content-type": "application/json" }, body: JSON.stringify({ ...settings, files: { repo: false, dirs } }) });
+    const p = await fetch(e.url + "/api/settings", { method: "PUT", headers: { cookie: e.cookie, "content-type": "application/json" }, body: JSON.stringify({ ...settings, files: { dirs } }) });
     assert.equal(p.status, 200, await p.clone().text());
   };
   await setDirs([added, "~/.claude/rules"]);
@@ -465,7 +465,7 @@ test("read access: what an added folder never serves: .ssh / .git inside it, a s
   put(join(added, "big.md"), Buffer.alloc(1024 * 1024 + 1, "a"));
   put(join(added, "secrets.png"));
   symlinkSync(elsewhere, join(added, "link.md"));
-  const e = await readEnv({ repo: false, dirs: [added] });
+  const e = await readEnv({ dirs: [added] });
   for (const p of [join(added, ".ssh", "x.md"), join(added, "sub", ".git", "x.md"), join(added, "link.md"), join(added, "big.md"), join(added, "secrets.png")]) {
     const r = await e.read(p);
     assert.equal(r.status, 404, p);
@@ -473,7 +473,7 @@ test("read access: what an added folder never serves: .ssh / .git inside it, a s
   }
 });
 
-test("read access: with repo on, relative paths try the session's cwd and then its repository root; refused names stay refused; off, none of them", async () => {
+test("relative paths try the session's cwd and then its repository root; refused names stay refused", async () => {
   const repo = tmp();
   mkdirSync(join(repo, ".git"));
   const cwd = join(repo, "pkg");
@@ -481,7 +481,7 @@ test("read access: with repo on, relative paths try the session's cwd and then i
   put(join(repo, "top.md"), "# root\n");
   put(join(repo, "shot.png"));
   put(join(repo, ".hidden", "h.md"), "# no\n");
-  const on = await readEnv({ repo: true, dirs: [] }, cwd);
+  const on = await readEnv({ dirs: [] }, cwd);
   assert.equal(await (await on.read("docs/x.md")).text(), "# cwd\n");
   assert.equal(await (await on.read("top.md")).text(), "# root\n");
   assert.equal((await on.read(join(repo, "shot.png"))).status, 200);
@@ -490,16 +490,16 @@ test("read access: with repo on, relative paths try the session's cwd and then i
   // the plan drawer (plan=) has no session: no cwd, no repository
   assert.equal((await on.get(`plan=p.md&path=${encodeURIComponent("top.md")}`)).status, 404);
 
-  const off = await readEnv({ repo: false, dirs: [] }, cwd);
-  assert.equal((await off.read("docs/x.md")).status, 404);
-  assert.equal((await off.read("top.md")).status, 404);
-  assert.equal((await off.read(join(repo, "top.md"))).status, 404);
+  // an old GUI that still sends `repo: false`: the key is ignored, and the repository is read all the same
+  const old = await readEnv({ repo: false, dirs: [] }, cwd);
+  assert.equal(await (await old.read("docs/x.md")).text(), "# cwd\n");
+  assert.equal((await old.read("top.md")).status, 200);
 });
 
 test("read access: an added folder is still served through plan=; its relative path is not resolved against a session", async () => {
   const added = tmp();
   put(join(added, "a.md"), "# a\n");
-  const e = await readEnv({ repo: true, dirs: [added] });
+  const e = await readEnv({ dirs: [added] });
   assert.equal((await e.get(`plan=p.md&path=${encodeURIComponent(join(added, "a.md"))}`)).status, 200);
 });
 
@@ -507,7 +507,7 @@ test("outside: only a cookie request for an existing, servable file outside ever
   const out = tmp();
   const file = put(join(out, "sub", "r.md"), "# r\n");
   put(join(out, "note.txt"), "x");
-  const e = await readEnv({ repo: false, dirs: [] });
+  const e = await readEnv({ dirs: [] });
   put(join(e.home, ".ssh", "k.md"), "# no\n");
   put(join(e.home, ".claude", "x.md"), "# no\n");
 

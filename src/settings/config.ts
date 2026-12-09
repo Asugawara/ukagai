@@ -67,7 +67,7 @@ export function normalizeConfig(rawIn: unknown): UkagaiConfig {
       title_badge: bool(obj(raw.notify).title_badge, d.notify.title_badge),
     },
     claude: { message_delivery: bool(obj(raw.claude).message_delivery, d.claude.message_delivery) },
-    files: { repo: bool(obj(raw.files).repo, d.files.repo), dirs: readDirs(obj(raw.files).dirs) },
+    files: { dirs: readDirs(obj(raw.files).dirs) },
   };
 }
 

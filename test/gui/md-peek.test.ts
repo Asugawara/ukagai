@@ -231,7 +231,7 @@ gui("a file that cannot be read shows one not-found line and keeps the footnote;
 });
 
 /** Empty files.dirs again (a Bearer cannot change `files`, so this goes through the page's cookie) */
-const resetFiles = () => ev(`fetch("/api/settings", { credentials: "same-origin" }).then((r) => r.json()).then((s) => fetch("/api/settings", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s, files: { repo: true, dirs: [] } }) })).then((r) => r.status)`);
+const resetFiles = () => ev(`fetch("/api/settings", { credentials: "same-origin" }).then((r) => r.json()).then((s) => fetch("/api/settings", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s, files: { dirs: [] } }) })).then((r) => r.status)`);
 
 gui("a file in a folder outside the readable ones: the box offers the folder (home as ~) and the settings link; the button allows it and the text appears; a Japanese folder name still gets its ›", async () => {
   const real = realpathSync(home);
@@ -247,9 +247,11 @@ gui("a file in a folder outside the readable ones: the box offers the folder (ho
   ev(`document.querySelector("${BG} .fn-def[data-fn='1'] .fr-toggle").click(), "ok"`);
   await waitFor("outside box", `document.querySelector(".md-peek.outside .md-peek-allow")`);
   assert.equal(text(".md-peek .md-peek-note"), "It is outside the folders ukagai may read.");
-  assert.equal(text(".md-peek .md-peek-allow"), "Allow reading ~/outdocs/日本語のメモ");
+  assert.equal(text(".md-peek .md-peek-allow"), "Grant read access to ~/outdocs/日本語のメモ");
+  assert.equal(ev<boolean>(`document.querySelector(".md-peek .md-peek-allow svg") !== null`), true, "the button starts with the folder-check icon");
   assert.equal(ev<string>(`document.querySelector(".md-peek .md-peek-link").getAttribute("href")`), "/settings#files");
   assert.equal(text(".md-peek .md-peek-link"), "Open Read access");
+  assert.equal(ev<boolean>(`document.querySelector(".md-peek .md-peek-link svg") !== null`), true, "the link starts with the settings icon");
   ev(`document.querySelector(".md-peek .md-peek-allow").click(), "ok"`);
   await waitFor("the text", `document.querySelector(".md-peek .md-peek-body h1")?.textContent === "Menu of the day"`);
   assert.equal(count(".md-peek.outside"), 0);

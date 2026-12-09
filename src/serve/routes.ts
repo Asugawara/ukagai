@@ -320,7 +320,7 @@ export function createApp(deps: AppDeps): Hono {
       if (!cookieOnly(c)) return c.json({ error: "files can only be changed from the GUI" }, 403);
       const dirs = normalizeReadDirs(next.files.dirs, deps.home, deps.dataDir, current.dirs);
       if (!dirs.ok) return c.json({ error: "invalid folder", path: dirs.path, reason: dirs.reason }, 400);
-      next = { ...next, files: { repo: next.files.repo, dirs: dirs.dirs } };
+      next = { ...next, files: { dirs: dirs.dirs } };
     }
     // `install` creates config.json (language from the locale) only when it is missing, which can happen while serve runs: a PUT that does not change the language keeps the file's
     if (next.lang === deps.settings.get().lang) next = { ...next, lang: await deps.settings.fileLang() };
@@ -383,8 +383,8 @@ export function createApp(deps: AppDeps): Hono {
       // a plan document's relative paths also try the session's <scratchpad>/ukagai after the plans dir (the plan cannot sit next to its mockups)
       const sp = d?.session.scratchpad_dir;
       const fallbackDirs = sp ? [join(sp, "ukagai")] : undefined;
-      // Read access (Settings): the added folders, and with `repo` on the session's cwd and repository root
-      const extra = { dirs: files.dirs, ...(files.repo && d?.session.cwd ? { cwd: d.session.cwd } : {}) };
+      // Read access (Settings): the added folders, and the session's cwd and repository root whenever the session has a cwd
+      const extra = { dirs: files.dirs, ...(d?.session.cwd ? { cwd: d.session.cwd } : {}) };
       if (p) scope = p.endsWith(PLAN_BLOCK_SUFFIX) ? { baseDir: documentDir(p), fallbackDirs, ...extra } : { baseDir: documentDir(p), root: documentDir(p), ...extra };
       else if (d?.kind === "approve_plan" && d.plan_name) scope = { baseDir: plansDir(deps.home), fallbackDirs, ...extra }; // plan_name is set only for a plan file inside the plans dir
     } else if (planName !== undefined && isPlanFile(planName)) scope = { baseDir: plansDir(deps.home), dirs: files.dirs }; // the plan drawer has no session: no cwd, no repository
