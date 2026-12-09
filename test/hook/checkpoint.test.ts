@@ -141,6 +141,8 @@ test("integration with the real server: instruct delivered once, then nothing", 
   assert.equal(a.status, 200);
   const hargs = ["--checkpoint", "--server", url, "--data-dir", dataDir];
   const first = await runHook(hargs, input());
+  // The hook fails open: an empty stdout means its 700 ms GET timed out (the server shares this process's event loop) or got a 404. Say which
+  assert.notEqual(first.stdout, "", `hook printed nothing after ${first.ms} ms (code ${first.code}, stderr ${JSON.stringify(first.stderr)}): its GET timed out or was a 404`);
   assert.match(JSON.parse(first.stdout).hookSpecificOutput.additionalContext, /says: go with B\n/);
   const second = await runHook(hargs, input());
   assert.equal(second.stdout, "");
