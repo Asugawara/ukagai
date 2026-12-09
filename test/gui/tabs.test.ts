@@ -92,7 +92,11 @@ function gui(name: string, fn: () => Promise<void>) {
 
 gui("an auto-opened tab closes itself when another ukagai tab is open; the first stays", async () => {
   assert.equal(tabs().length, 1);
-  ab("tab", "new", base + "/?autostart=1");
+  // The auto tab closes itself as soon as it loads. Under load it can be gone before agent-browser attaches to it, and `tab new` then
+  // fails with this error; that is the outcome under test, so only this error is let through and the tab count below still decides
+  try { ab("tab", "new", base + "/?autostart=1"); } catch (e) {
+    if (!/Session with given id not found/.test(String((e as { stderr?: unknown }).stderr ?? e))) throw e;
+  }
   await waitFor("auto tab closed", () => tabs().length === 1, 8000);
   assert.equal(pageUrls()[0], base + "/");
 });
