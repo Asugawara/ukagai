@@ -12,6 +12,7 @@ import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { FRAME_POLICY } from "../../src/serve/files.js";
 import { FRAME_HELPER } from "../../src/serve/frame-helper.js";
+import { holdLease } from "./lease.js";
 import { optInPlanAutoShow } from "../support/plans-auto.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -180,7 +181,7 @@ async function seedDoc(markdown: string): Promise<{ id: string }> {
     explanation: { path: docPath, markdown, has: { mermaid: false, table: false, diff: false }, match: "question", attached_via: "first_call" },
   });
   assert.ok(d.id, JSON.stringify(d));
-  void api(`/api/decisions/${d.id}/wait?timeout_ms=60000`).catch(() => {});
+  await holdLease(api, d.id);
   lastId = d.id;
   return { id: d.id };
 }

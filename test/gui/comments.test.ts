@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { optInPlanAutoShow } from "../support/plans-auto.js";
+import { holdLease } from "./lease.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const REQUIRE_BROWSER = process.env["UKAGAI_REQUIRE_BROWSER"] === "1";
@@ -332,7 +333,7 @@ gui("a drag on an image draws a region and makes a region comment with a marked 
     explanation: { path: docPath, markdown, has: { mermaid: false, table: false, diff: false }, match: "question", attached_via: "first_call" },
   });
   assert.ok(d.id, JSON.stringify(d));
-  void api(`/api/decisions/${d.id}/wait?timeout_ms=60000`).catch(() => {});
+  await holdLease(api, d.id);
   await reopen("document.querySelector('#background figure.doc-img img')?.naturalWidth === 400");
   const imgBox = () => ev<{ x: number; y: number; w: number; h: number }>(`JSON.stringify((() => { const r = document.querySelector("#background figure.doc-img img").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })())`);
   const b = imgBox();

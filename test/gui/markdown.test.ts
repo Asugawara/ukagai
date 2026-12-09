@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { optInPlanAutoShow } from "../support/plans-auto.js";
+import { holdLease } from "./lease.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const HAS_BROWSER = spawnSync("agent-browser", ["--version"], { stdio: "ignore" }).status === 0;
@@ -168,7 +169,7 @@ async function seedDoc(markdown: string, question: string, file = "ex.md", label
     explanation: { path: docPath, markdown, has: { mermaid: true, table: true, diff: true }, match: "question", attached_via: "first_call" },
   });
   assert.ok(d.id, `cannot create decision: ${JSON.stringify(d)}`);
-  void api(`/api/decisions/${d.id}/wait?timeout_ms=60000`).catch(() => {}); // a hook waiting keeps the lease (10 s) alive; cancelAll ends it
+  await holdLease(api, d.id);
   return { id: d.id };
 }
 
@@ -288,7 +289,7 @@ gui("file refs are short chips (full path in the DOM, title and copy); ▸ opens
     request: { plan, planFilePath: "/p/refs-plan.md" },
   });
   assert.ok(d.id, `cannot create decision: ${JSON.stringify(d)}`);
-  void api(`/api/decisions/${d.id}/wait?timeout_ms=60000`).catch(() => {});
+  await holdLease(api, d.id);
   ab("open", base + "/");
   await waitFor("chips", `document.querySelectorAll("${BG} code.short").length === 4`, 15000);
   // short: the closest folder, the name and the line are on screen; the folders above are hidden but stay in the text, the title and the copy
@@ -358,7 +359,7 @@ gui("what is a file reference: the table shared with the TUI decides, in an expl
     session: { session_id: "00000000-0000-0000-0009-000000000003", cwd: ROOT, transcript_path: join(home, ".claude", "projects", "p", "none.jsonl") },
     request: { plan: `# Cases\n\n## One\n\n${list}\n`, planFilePath: "/p/cases.md" },
   });
-  void api(`/api/decisions/${d.id}/wait?timeout_ms=60000`).catch(() => {});
+  await holdLease(api, d.id);
   ab("open", base + "/");
   await waitFor("plan references", `document.querySelectorAll("${BG} li code").length === ${REF_CASES.chip.length + REF_CASES.plain.filter((x) => !x.includes("`")).length}`, 15000);
   assert.deepEqual(texts(`${BG} li code.cbadge`), REF_CASES.chip);
