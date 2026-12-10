@@ -7,7 +7,7 @@ function refreshAuth() {
   return refreshing;
 }
 
-/** JSON in, JSON out. Throws Error(message) with `.issues` (zod issues of a 400) and `.status` on failure */
+/** JSON in, JSON out. Throws Error(message) with `.issues` (zod issues of a 400), `.body` (the error body) and `.status` on failure */
 export async function api(path, init) {
   const go = () => fetch(path, {
     credentials: "same-origin",
@@ -21,6 +21,7 @@ export async function api(path, init) {
     const err = new Error(j.error ?? `HTTP ${res.status}`);
     err.status = res.status;
     err.issues = j.issues;
+    err.body = j; // the whole error body: a refused folder carries `reason` and `path`
     throw err;
   }
   return res.status === 204 ? null : res.json();

@@ -1,9 +1,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, extname, isAbsolute, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PLAN_BLOCK_SUFFIX, plansDir, realFileUnder } from "../contract.js";
 import { FRAME_HELPER } from "./frame-helper.js";
+import { USER_DIR_ALLOWED, areaOf, hasRefusedSegment, isAboveHome, isDenied, projectRoot, refusedArea } from "./source.js";
 /** Largest document image that is served */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** Largest HTML page that is served (it is read into memory to rewrite its relative URLs) */
@@ -55,6 +56,20 @@ const real = (p) => {
 export function documentDir(docPath) {
     return dirname(docPath.endsWith(PLAN_BLOCK_SUFFIX) ? docPath.slice(0, -PLAN_BLOCK_SUFFIX.length) : docPath);
 }
+/** `~` and `~/...` with the home directory put in (any other path as it is) */
+export function expandHome(p, home) {
+    return p === "~" ? home : p.startsWith("~/") ? join(home, p.slice(2)) : p;
+}
+/** Why a folder cannot be a read root, or null: `/` or above home (home itself is fine), inside a refused area (less `~/.claude`), or a `.git` / `.ssh` / `.aws` / `.gnupg` segment */
+export function userDirProblem(real, area) {
+    if (isAboveHome(real, area))
+        return "too_wide";
+    if (refusedArea(real, area) || hasRefusedSegment(real))
+        return "refused";
+    return null;
+}
+/** The area a folder the user added is checked against: `~/.claude` is let through, every other refused folder and the data dir are not */
+export const userArea = (home, dataDir) => areaOf({ home, dataDir }, USER_DIR_ALLOWED);
 function inScratchpad(file) {
     for (const t of new Set(["/private/tmp", "/tmp", tmpdir()])) {
         const root = real(t);
@@ -69,20 +84,97 @@ function inScratchpad(file) {
  * Missing and forbidden are not told apart.
  */
 export function resolveDocumentFile(written, scope, home, dataDir) {
-    if (!written || written.includes("\0") || !FILE_TYPES[extname(written).toLowerCase()])
+    const plan = planOf(written, scope, home, dataDir);
+    if (!plan)
         return null;
-    const candidates = isAbsolute(written) ? [written] : [resolve(scope.baseDir, written), ...(scope.fallbackDirs ?? []).map((d) => resolve(d, written))];
-    const roots = [...(scope.root ? [scope.root] : []), plansDir(home), ...(dataDir ? [dataDir] : [])];
+    const { candidates, roots, extra } = plan;
     for (const candidate of candidates) {
         for (const r of roots) {
             const root = real(r);
             const file = root && realFileUnder(root, candidate);
-            if (file && FILE_TYPES[extname(file).toLowerCase()] && usable(file))
+            if (file && servable(file))
                 return file;
         }
         const file = real(candidate);
-        if (file && inScratchpad(file) && FILE_TYPES[extname(file).toLowerCase()] && usable(file))
+        if (file && inScratchpad(file) && servable(file))
             return file;
+        for (const x of extra) {
+            const f = x.read(candidate);
+            if (f)
+                return f;
+        }
+    }
+    return null;
+}
+const isDir = (p) => {
+    try {
+        return statSync(p).isDirectory();
+    }
+    catch {
+        return false;
+    }
+};
+const servable = (file) => !!FILE_TYPES[extname(file).toLowerCase()] && usable(file);
+/**
+ * What resolveDocumentFile tries, in order: the candidate paths (absolute as written with `~/` expanded; relative against the document's folder, `fallbackDirs`, then the
+ * session's cwd and repository root), the fixed roots (the document's own root, plans dir, data dir; the scratchpad is checked per file), then the extra roots
+ * (the folders the user added, then the repository root). Null when the written path cannot name a servable file at all
+ */
+function planOf(written, scope, home, dataDir) {
+    if (!written || written.includes("\0") || !FILE_TYPES[extname(written).toLowerCase()])
+        return null;
+    const path = expandHome(written, home);
+    const extra = [];
+    const loose = (scope.dirs?.length ?? 0) > 0 ? userArea(home, dataDir) : null;
+    for (const d of scope.dirs ?? []) {
+        const dir = loose && isAbsolute(d) ? real(d) : null;
+        if (!dir || !loose || userDirProblem(dir, loose) || !isDir(dir))
+            continue;
+        extra.push({
+            dir,
+            read: (candidate) => {
+                const file = realFileUnder(dir, candidate);
+                return file && !refusedArea(file, loose) && !isDenied(file, false) && servable(file) ? file : null;
+            },
+        });
+    }
+    const strict = scope.cwd ? areaOf({ home, dataDir }) : null;
+    const project = strict && scope.cwd ? projectRoot(scope.cwd, strict) : null;
+    if (strict && project) {
+        const root = project.root;
+        extra.push({
+            dir: root,
+            read: (candidate) => {
+                const file = realFileUnder(root, candidate);
+                return file && !refusedArea(file, strict) && !isDenied(relative(root, file), true) && servable(file) ? file : null;
+            },
+        });
+    }
+    const bases = [scope.baseDir, ...(scope.fallbackDirs ?? []), ...(project ? [project.cwd, project.root] : [])];
+    const candidates = isAbsolute(path) ? [path] : [...new Set(bases.map((b) => resolve(b, path)))];
+    const roots = [...(scope.root ? [scope.root] : []), plansDir(home), ...(dataDir ? [dataDir] : [])];
+    return { candidates, roots, extra };
+}
+/**
+ * For a path GET /api/files could not serve: the real folder of an existing, servable file it names that lies under no root the document may read from and in no refused place
+ * (refused area less `~/.claude`, the name rules, the data dir), and whose folder PUT /api/settings would accept, so the GUI can offer to add that folder.
+ * Null otherwise (missing, wrong type or size, refused, already under a root, or a folder that is `/` or above home)
+ */
+export function outsideFolder(written, scope, home, dataDir) {
+    const plan = planOf(written, scope, home, dataDir);
+    const loose = plan && userArea(home, dataDir);
+    if (!plan || !loose)
+        return null;
+    const roots = [...plan.roots.map(real).filter((r) => r !== null), ...plan.extra.map((x) => x.dir)];
+    for (const candidate of plan.candidates) {
+        const file = real(candidate);
+        if (!file || !servable(file) || refusedArea(file, loose) || isDenied(file, false))
+            continue;
+        if (inScratchpad(file) || roots.some((r) => file.startsWith(r.endsWith(sep) ? r : r + sep)))
+            continue;
+        if (userDirProblem(dirname(file), loose))
+            continue; // `/` or above home: a folder PUT /api/settings would refuse is never offered
+        return dirname(file);
     }
     return null;
 }

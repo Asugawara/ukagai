@@ -15,6 +15,7 @@ const PANES = [
   { id: "notifications", icon: "bell", label: "set_nav_notifications", lede: "set_lede_notifications" },
   { id: "plans", icon: "file-text", label: "set_nav_plans", lede: "set_lede_plans" },
   { id: "checkpoints", icon: "clock", label: "set_nav_checkpoints", lede: "set_lede_checkpoints" },
+  { id: "files", icon: "folder", label: "set_nav_files", lede: "set_lede_files" },
   { group: "set_nav_agent" },
   { id: "skill", icon: "book-open", label: "set_nav_skill", lede: "set_lede_skill" },
 ];
@@ -74,11 +75,18 @@ async function save(change, onError) {
   } catch (e) {
     s = before;
     applyChrome();
-    const msg = e.issues?.length ? e.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") : e.message;
+    const msg = folderProblem(e) ?? (e.issues?.length ? e.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") : e.message);
     onError?.(msg);
     status(t("set_failed", { message: msg }), true);
   }
   render();
+}
+
+/** The sentence for a refused folder (400 `{ error: "invalid folder", path, reason }`), or null for any other error */
+function folderProblem(e) {
+  const b = e?.body;
+  if (b?.error !== "invalid folder" || typeof b.reason !== "string") return null;
+  return t(`set_files_reason_${b.reason}`, { path: String(b.path ?? "") });
 }
 
 // ---- building blocks ----
@@ -143,6 +151,128 @@ async function browserToggle(box, err) {
   save((n) => { n.notify.browser = box.checked; }, (m) => { err.textContent = m; });
 }
 
+// ---- the Read access pane (files.dirs; the folder picker is GET /api/dirs) ----
+// Kept outside the DOM: render() rebuilds #form on every save / SSE / reconnect, and none of this may jump back
+const fp = {
+  home: null, // the home directory (the real path), known from the first listing
+  path: null, // the folder the picker shows (the real path); null until the first listing arrives
+  view: null, // the last GET /api/dirs answer for `path`
+  failed: false, // the last listing failed
+  hidden: false, // "Show hidden folders"
+  draft: "", // the text of the paste box
+  addErr: "", // the reason the paste box was refused
+  pickErr: "", // the reason "Add this folder" was refused
+  seq: 0, // the newest listing request: an older answer is dropped
+};
+const filesOf = () => s.files ?? { dirs: [] };
+/** The home directory as `~` (a path inside it as `~/…`) */
+const tilde = (p) => (fp.home && p === fp.home ? "~" : fp.home && p.startsWith(`${fp.home}/`) ? `~${p.slice(fp.home.length)}` : p);
+
+async function loadDir(path) {
+  const seq = ++fp.seq;
+  try {
+    const view = await api(path == null ? "/api/dirs" : `/api/dirs?path=${encodeURIComponent(path)}`);
+    if (seq !== fp.seq) return;
+    if (view.parent === null) fp.home = view.path;
+    fp.view = view;
+    fp.path = view.path;
+    fp.failed = false;
+  } catch {
+    if (seq !== fp.seq) return;
+    fp.failed = true;
+    if (fp.view === null) fp.path = null;
+  }
+  const box = $("fp-box");
+  if (box) fillPicker(box);
+  // The first listing tells where home is: the added folders are shown with `~` from then on
+  for (const c of document.querySelectorAll("[data-dir]")) c.textContent = tilde(c.dataset.dir);
+}
+
+/** Add a folder (as typed, or the real path of a picked one). `onError(message)` shows why it was refused */
+function addDir(raw, onError) {
+  save((n) => { n.files = { dirs: [...(n.files?.dirs ?? []), raw] }; }, onError);
+}
+
+function dirRow(dir) {
+  return el("div", { class: "set-row set-path-row" },
+    el("code", { "data-dir": dir, title: dir, text: tilde(dir) }),
+    el("button", { type: "button", class: "set-x", "aria-label": t("set_files_remove", { path: tilde(dir) }), title: t("set_files_remove", { path: tilde(dir) }), onclick: () => save((n) => { n.files.dirs = n.files.dirs.filter((d) => d !== dir); }) }, "×"));
+}
+
+function pasteBox() {
+  const id = "files-input";
+  const input = el("input", { type: "text", id, class: "set-mono", spellcheck: "false", autocomplete: "off", placeholder: t("set_files_input"), "aria-label": t("set_files_input") });
+  input.value = fp.draft;
+  const err = el("p", { class: "set-err", id: "files-err", role: "alert", text: fp.addErr });
+  const go = () => {
+    const raw = input.value.trim();
+    if (!raw) return;
+    fp.addErr = "";
+    err.textContent = "";
+    fp.draft = "";
+    addDir(raw, (m) => { fp.addErr = m; fp.draft = raw; });
+  };
+  input.addEventListener("input", () => { fp.draft = input.value; });
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); go(); } });
+  return el("div", { class: "set-row set-add" }, el("div", { class: "set-addbar" }, input, el("button", { type: "button", id: "files-add", class: "primary", onclick: go, text: t("set_files_add") })), err);
+}
+
+/** The breadcrumb: the home directory, then each folder down to the current one; every step is a button */
+function crumbs() {
+  const nav = el("nav", { class: "set-crumbs", id: "fp-crumbs", "aria-label": t("set_files_crumbs") });
+  const cur = fp.view.path;
+  const steps = [{ name: "~", path: fp.home ?? cur }];
+  if (fp.home && cur.startsWith(`${fp.home}/`)) {
+    let at = fp.home;
+    for (const seg of cur.slice(fp.home.length + 1).split("/")) steps.push({ name: seg, path: (at = `${at}/${seg}`) });
+  }
+  steps.forEach((st, i) => {
+    if (i) nav.append(el("span", { class: "set-crumb-sep", "aria-hidden": "true", text: "/" }));
+    if (i === steps.length - 1) nav.append(el("span", { class: "set-crumb here", "aria-current": "location", text: st.name }));
+    else nav.append(el("button", { type: "button", class: "set-crumb", onclick: () => loadDir(st.path), text: st.name }));
+  });
+  return nav;
+}
+
+function fillPicker(box) {
+  if (!fp.view) {
+    box.replaceChildren(el("p", { class: fp.failed ? "set-err" : "set-help", role: fp.failed ? "alert" : null, text: fp.failed ? t("set_files_pick_failed") : t("src_loading") }));
+    return;
+  }
+  const v = fp.view;
+  const rows = v.entries.filter((e) => fp.hidden || !e.hidden).map((e) => (e.refused
+    ? el("div", { class: "set-dir refused", "data-name": e.name }, icon("folder"), el("span", { class: "set-dir-name", text: e.name }), el("span", { class: "set-dir-note", text: t("set_files_refused") }))
+    : el("button", { type: "button", class: "set-dir", "data-name": e.name, onclick: () => loadDir(`${v.path}/${e.name}`) }, icon("folder"), el("span", { class: "set-dir-name", text: e.name }), el("span", { class: "set-dir-note", "aria-hidden": "true", text: "›" }))));
+  const added = filesOf().dirs.includes(v.path);
+  const hid = el("input", { type: "checkbox", id: "fp-hidden" });
+  hid.checked = fp.hidden;
+  hid.addEventListener("change", () => { fp.hidden = hid.checked; fillPicker(box); $("fp-hidden")?.focus(); });
+  box.replaceChildren(
+    crumbs(),
+    el("div", { class: "set-tree", id: "fp-list", role: "list", "aria-label": t("set_files_list") }, ...(rows.length ? rows : [el("p", { class: "set-help", text: t("set_files_empty") })])),
+    ...(fp.failed ? [el("p", { class: "set-err", role: "alert", text: t("set_files_pick_failed") })] : []),
+    ...(v.truncated ? [el("p", { class: "set-help", id: "fp-truncated", text: t("set_files_truncated") })] : []),
+    el("div", { class: "set-pickbar" },
+      el("label", { for: "fp-hidden" }, hid, " ", t("set_files_hidden")),
+      added
+        ? el("span", { class: "set-added", id: "fp-added", text: t("set_files_added") })
+        : el("button", { type: "button", id: "fp-add", class: "primary", text: t("set_files_add_here"), onclick: () => { fp.pickErr = ""; addDir(v.path, (m) => { fp.pickErr = m; }); } })),
+    el("p", { class: "set-err", id: "fp-err", role: "alert", text: fp.pickErr }));
+}
+
+function filesFieldsets() {
+  const list = filesOf().dirs;
+  const box = el("div", { class: "set-picker", id: "fp-box" });
+  fillPicker(box);
+  if (fp.view === null) loadDir(null);
+  return [
+    fieldset("files", t("set_g_files_dirs"),
+      ...(list.length ? list.map(dirRow) : [el("p", { class: "set-help", id: "files-none", text: t("set_files_none") })]),
+      pasteBox()),
+    fieldset("files", t("set_g_files_pick"), box),
+  ];
+}
+
 // ---- the page ----
 function render() {
   const focused = document.activeElement?.id;
@@ -181,7 +311,9 @@ function render() {
       toggle(t("set_n_badge"), "", () => s.notify.title_badge, (n, v) => { n.notify.title_badge = v; })),
     // Last in the form so that the ids of the toggles above (`opt-N`, in order) stay put; it is shown on the General pane, below Display
     fieldset("general", t("set_g_claude"),
-      toggle(t("set_claude_message"), t("set_claude_message_help"), () => s.claude.message_delivery, (n, v) => { n.claude.message_delivery = v; })));
+      toggle(t("set_claude_message"), t("set_claude_message_help"), () => s.claude.message_delivery, (n, v) => { n.claude.message_delivery = v; })),
+    // Also after the toggles above, for the same reason; the repository switch is the last `opt-N`
+    ...filesFieldsets());
   showPane();
   if (focused) $(focused)?.focus?.();
 }

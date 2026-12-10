@@ -744,6 +744,9 @@ export const CODEX_DELAY_MAX_S = 3600;
 export const INSTRUCTION_PRESETS_MAX = 10;
 export const INSTRUCTION_PRESET_MAX_CHARS = 300;
 export const DEFAULT_CLAUDE_SETTINGS = { message_delivery: true };
+/** Most folders in `files.dirs` */
+export const READ_DIRS_MAX = 50;
+export const DEFAULT_FILES_SETTINGS = { dirs: [] };
 export const Settings = z.object({
     /** Display language of the GUI / TUI (and the language the agent writes explanations in) */
     lang: z.enum(["en", "ja"]),
@@ -779,6 +782,16 @@ export const Settings = z.object({
         message_delivery: z.boolean(),
     })
         .default(DEFAULT_CLAUDE_SETTINGS),
+    /**
+     * Where GET /api/files may also read (Read access on the Settings page). Changed from the GUI only; PUT checks and normalises `dirs` (docs/spec/api.md).
+     * A PUT without `files` keeps the current value
+     */
+    files: z
+        .object({
+        /** Folders the user added: real absolute paths, at most READ_DIRS_MAX */
+        dirs: z.array(z.string()),
+    })
+        .default(DEFAULT_FILES_SETTINGS),
 });
 export const DEFAULT_SETTINGS = {
     lang: "en",
@@ -788,6 +801,7 @@ export const DEFAULT_SETTINGS = {
     plans: { auto_show: false, instruction_presets: [] },
     notify: { sound: false, browser: false, title_badge: true },
     claude: DEFAULT_CLAUDE_SETTINGS,
+    files: DEFAULT_FILES_SETTINGS,
 };
 // ---- The user's version of the skill (GET / PUT / DELETE /api/skill) ----
 /** PUT /api/skill: the whole text, at most this many UTF-8 bytes */

@@ -13,7 +13,10 @@ const BINARY_PROBE = 8192;
 /** Folders of the home directory that are never read, whatever the project root (`Library` only where the system keeps secrets: iCloud Drive and CloudStorage hold projects) */
 const HOME_REFUSED = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".claude", ".codex", ".ukagai", "Library/Keychains", "Library/Cookies", "Library/Application Support", "Library/Containers", "Library/Group Containers", "Library/Mail", "Library/Messages", "Library/Safari"];
 /** Directory names refused anywhere in a path (`.git` also as the last segment: a worktree's `.git` is a file) */
-const REFUSED_DIRS = new Set([".git", ".ssh", ".aws", ".gnupg"]);
+export const REFUSED_DIRS = new Set([".git", ".ssh", ".aws", ".gnupg"]);
+const segmentsOf = (path) => fold(path).split(/[\\/]+/).filter((p) => p !== "" && p !== "." && p !== "..");
+/** A path with a `.git`, `.ssh`, `.aws` or `.gnupg` segment (any case) */
+export const hasRefusedSegment = (path) => segmentsOf(path).some((p) => REFUSED_DIRS.has(p));
 /** Dot-segments a repository commonly references; every other segment that starts with `.` is refused */
 const DOT_DIRS = new Set([".github", ".gitlab", ".circleci", ".vscode", ".devcontainer", ".husky", ".changeset", ".storybook", ".claude", ".agents", ".claude-plugin", ".cursor"]);
 const ENV_EXAMPLE = [/^\.env\.(?:example|sample)$/, /^\.env\..+\.(?:example|sample)$/];
@@ -50,7 +53,7 @@ const fold = (s) => s.normalize("NFKC").toLowerCase();
  * refused and the folders count for the name rules; an absolute path's upper part (`~/.herdr/worktrees/...`, `~/secrets/proj`) is none of the document's business
  */
 export function isDenied(path, rel = true) {
-    const parts = fold(path).split(/[\\/]+/).filter((p) => p !== "" && p !== "." && p !== "..");
+    const parts = segmentsOf(path);
     const name = parts.pop() ?? "";
     if (parts.some((p) => REFUSED_DIRS.has(p)) || REFUSED_DIRS.has(name))
         return true;
@@ -79,7 +82,7 @@ const statOf = (p) => {
         return null;
     }
 };
-const under = (p, base) => p.startsWith(base.endsWith(sep) ? base : base + sep);
+export const under = (p, base) => p.startsWith(base.endsWith(sep) ? base : base + sep);
 const idOf = (st) => `${st.dev}:${st.ino}`;
 /** `p` and every directory above it */
 function chain(p) {
@@ -88,24 +91,36 @@ function chain(p) {
         out.push(d);
     return out;
 }
-function areaOf(env) {
+/** Folders of HOME_REFUSED a folder the user added on the Settings page may still read: `~/.claude` holds rules and skills people want to read */
+export const USER_DIR_ALLOWED = [".claude"];
+/** The refusal area of `env`; `except` names HOME_REFUSED entries that are not refused (USER_DIR_ALLOWED for a folder the user added) */
+export function areaOf(env, except = []) {
     const home = realOf(env.home);
     if (!home)
         return null;
     const dataDir = env.dataDir === undefined ? null : (realOf(env.dataDir) ?? env.dataDir);
+    const refusedDirs = HOME_REFUSED.filter((d) => !except.includes(d));
     const ids = (paths) => new Set(paths.map(statOf).filter((s) => s !== null).map(idOf));
-    return { home, dataDir, wideIds: ids(chain(home)), refusedIds: ids([...(dataDir === null ? [] : [dataDir]), ...HOME_REFUSED.map((d) => join(home, d))]) };
+    return { home, dataDir, wideIds: ids(chain(home)), refusedDirs, refusedIds: ids([...(dataDir === null ? [] : [dataDir]), ...refusedDirs.map((d) => join(home, d))]) };
 }
 /** `/`, the home directory, or a directory above it: a root there would hold everything the user has */
-const isWide = (p, area) => {
+export const isWide = (p, area) => {
     const st = statOf(p);
     return p === sep || p === area.home || under(area.home, p) || (st !== null && area.wideIds.has(idOf(st)));
 };
+/** `/` or a directory above the home directory (the home directory itself is not: a folder the user adds may be their home) */
+export const isAboveHome = (p, area) => {
+    if (p === sep || under(area.home, p))
+        return true;
+    const st = statOf(p);
+    const home = statOf(area.home);
+    return st !== null && area.wideIds.has(idOf(st)) && (home === null || idOf(home) !== idOf(st));
+};
 /** A place a document never reads from: the server's data directory and the home directory's own config / credential folders */
-function refusedArea(real, area) {
+export function refusedArea(real, area) {
     const low = fold(real);
     const inside = (base) => low === fold(base) || under(low, fold(base));
-    if ((area.dataDir !== null && inside(area.dataDir)) || HOME_REFUSED.some((d) => inside(join(area.home, d))))
+    if ((area.dataDir !== null && inside(area.dataDir)) || area.refusedDirs.some((d) => inside(join(area.home, d))))
         return true;
     return chain(real).some((d) => {
         const st = statOf(d);
@@ -116,7 +131,7 @@ function refusedArea(real, area) {
  * The nearest directory at or above `dir` that holds a `.git` (a directory, or the file of a worktree) owned by the server's user. Null when there is none; git is not run.
  * The walk stops at a directory that another user owns or that anyone can write to (`/tmp` is sticky: a `.git` planted there must not widen the root)
  */
-function repoRoot(dir) {
+export function repoRoot(dir) {
     const uid = process.getuid?.();
     for (let d = dir;; d = dirname(d)) {
         const st = statOf(d);
@@ -171,6 +186,20 @@ export function readLines(real, candidate = real, afterOpen) {
     }
 }
 /**
+ * The real working directory of a session in `cwd` and the root its documents may read from: the repository above it, or the cwd itself when there is none,
+ * when the repository would be `/`, the home directory or above it, or when its `.git` or a directory on the way is not the server user's own or is writable by anyone.
+ * Null when the cwd is not an absolute path to an existing directory, is wide, or lies in a refused area. Used by GET /api/source and GET /api/files
+ */
+export function projectRoot(cwd, area) {
+    if (!cwd || !isAbsolute(cwd))
+        return null;
+    const realCwd = realOf(cwd);
+    if (!realCwd || !statOf(realCwd)?.isDirectory() || isWide(realCwd, area) || refusedArea(realCwd, area))
+        return null;
+    const root = repoRoot(realCwd) ?? realCwd;
+    return { cwd: realCwd, root: isWide(root, area) ? realCwd : root };
+}
+/**
  * Read `line` (or `line`-`end`) of `written` as a document of a session in `cwd` names it.
  * The root is the repository above `cwd` (the cwd itself when there is none, when the repository would be `/`, the home directory or above it, or when its
  * `.git` or a directory on the way is not the server user's own or is writable by anyone); a relative path is tried against `cwd`, then against the root.
@@ -178,17 +207,13 @@ export function readLines(real, candidate = real, afterOpen) {
  * A `line` past the end of a candidate goes on to the next candidate.
  */
 export function readSource(cwd, written, line, end, env) {
-    if (!cwd || !isAbsolute(cwd) || !written || written.length > 1024 || written.includes("\0"))
+    if (!written || written.length > 1024 || written.includes("\0"))
         return null;
     const area = areaOf(env);
-    const realCwd = realOf(cwd);
-    if (!area || !realCwd || !statOf(realCwd)?.isDirectory() || isWide(realCwd, area))
+    const project = area && projectRoot(cwd, area);
+    if (!area || !project || isDenied(written, !isAbsolute(written)))
         return null;
-    if (refusedArea(realCwd, area) || isDenied(written, !isAbsolute(written)))
-        return null;
-    let root = repoRoot(realCwd) ?? realCwd;
-    if (isWide(root, area))
-        root = realCwd;
+    const { cwd: realCwd, root } = project;
     const candidates = isAbsolute(written) ? [written] : [join(realCwd, written), join(root, written)];
     for (const candidate of [...new Set(candidates)]) {
         const real = realOf(candidate);

@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { CODEX_DELAY_MAX_S, CODEX_DELAY_MIN_S, DEFAULT_SETTINGS, INSTRUCTION_PRESETS_MAX, INSTRUCTION_PRESET_MAX_CHARS } from "../contract.js";
+import { isAbsolute } from "node:path";
+import { CODEX_DELAY_MAX_S, CODEX_DELAY_MIN_S, DEFAULT_SETTINGS, INSTRUCTION_PRESETS_MAX, INSTRUCTION_PRESET_MAX_CHARS, READ_DIRS_MAX } from "../contract.js";
 /** Languages the GUI / TUI can display. Agent-facing text (hook messages, skill) is always English. */
 export const LANGS = ["en", "ja"];
 export const DEFAULT_CONFIG = DEFAULT_SETTINGS;
@@ -27,6 +28,12 @@ function presets(v) {
         .filter((x) => x !== "" && x.length <= INSTRUCTION_PRESET_MAX_CHARS)
         .slice(0, INSTRUCTION_PRESETS_MAX);
 }
+/** Read folders from anything: absolute path strings only, duplicates dropped, capped (GET /api/files checks each folder again when it reads) */
+function readDirs(v) {
+    if (!Array.isArray(v))
+        return [];
+    return [...new Set(v.filter((x) => typeof x === "string" && x !== "" && !x.includes("\0") && isAbsolute(x)))].slice(0, READ_DIRS_MAX);
+}
 /** A settings object from anything: every unknown or malformed field falls back to its default (never throws) */
 export function normalizeConfig(rawIn) {
     const raw = obj(rawIn);
@@ -49,6 +56,7 @@ export function normalizeConfig(rawIn) {
             title_badge: bool(obj(raw.notify).title_badge, d.notify.title_badge),
         },
         claude: { message_delivery: bool(obj(raw.claude).message_delivery, d.claude.message_delivery) },
+        files: { dirs: readDirs(obj(raw.files).dirs) },
     };
 }
 /** Read `<data-dir>/config.json`. Missing or malformed file yields the defaults (never throws). */
