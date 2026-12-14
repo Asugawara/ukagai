@@ -140,6 +140,8 @@ export class App {
   fetchVersions: ((sessionId: string, current: string) => Promise<PlanVersionsResponse>) | null = null;
   /** Plan versions by `current` ref: the data, the tab picked (null = the last), whether to refetch, and the screens built for the earlier versions */
   private versions = new Map<string, { data: PlanVersionsResponse; sig: string; sel: number | null; stale: boolean; base: ScreenModel | null; models: Map<number, ScreenModel> }>();
+  /** `d`: the old lines of a plan's version diff are shown (per process, not remembered) */
+  private verShowOld = false;
   private verLoading = new Set<string>();
   /** Refs whose fetch failed: not retried on every paint, only once something arrives that may add a version */
   private verFailed = new Set<string>();
@@ -589,6 +591,14 @@ export class App {
     for (const r of this.versions.values()) r.stale = true;
   }
 
+  /** `d`: show or hide the old lines of the plan's diff (per process). Nothing when the shown plan has no version view with a diff */
+  private verOldToggle(): void {
+    const m = this.baseModel();
+    const vs = m ? this.verState(m) : null;
+    if (!vs || vs.idx === 0) return;
+    this.verShowOld = !this.verShowOld;
+  }
+
   /** `< >`: the previous / next version */
   private verStep(delta: number): void {
     const m = this.baseModel();
@@ -626,7 +636,7 @@ export class App {
     // Markers only when the diff is of the text on screen
     const shownText = m.plan?.text ?? m.background ?? "";
     const marks = idx > 0 && !!diff && (idx !== last || vers[idx]!.plan === shownText);
-    return { tabs, idx, head, body, ins, note: idx !== last ? t(lang, "ver_showing", { n: vers[idx]!.n, last: vers[last]!.n }) : null, diff: marks ? diff : null };
+    return { tabs, idx, head, body, ins, note: idx !== last ? t(lang, "ver_showing", { n: vers[idx]!.n, last: vers[last]!.n }) : null, diff: marks ? diff : null, showOld: this.verShowOld };
   }
 
   private draft(m: ScreenModel): Draft {
@@ -899,6 +909,7 @@ export class App {
         return [];
       }
       case "ver": this.verStep(a.delta); return [];
+      case "ver-old": this.verOldToggle(); return [];
       case "history-back": {
         this.histDetail = null;
         this.focus = "decision";
