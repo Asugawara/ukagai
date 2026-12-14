@@ -214,6 +214,8 @@ export function interpret(key, ctx) {
         return done({ type: "history-back" });
     if (ctx.kind === "plan" && !ctx.full && (ch === "<" || ch === ">"))
         return done({ type: "ver", delta: ch === ">" ? 1 : -1 });
+    if (ctx.kind === "plan" && !ctx.full && ch === "d")
+        return done({ type: "ver-old" });
     if (ctx.planOnly && !ctx.full && key.name === "esc")
         return done({ type: "plan-done" });
     const goLeft = key.name === "left" || ch === "h";

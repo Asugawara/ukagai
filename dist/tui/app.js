@@ -110,6 +110,8 @@ export class App {
     fetchVersions = null;
     /** Plan versions by `current` ref: the data, the tab picked (null = the last), whether to refetch, and the screens built for the earlier versions */
     versions = new Map();
+    /** `d`: the old lines of a plan's version diff are shown (per process, not remembered) */
+    verShowOld = false;
     verLoading = new Set();
     /** Refs whose fetch failed: not retried on every paint, only once something arrives that may add a version */
     verFailed = new Set();
@@ -550,6 +552,14 @@ export class App {
         for (const r of this.versions.values())
             r.stale = true;
     }
+    /** `d`: show or hide the old lines of the plan's diff (per process). Nothing when the shown plan has no version view with a diff */
+    verOldToggle() {
+        const m = this.baseModel();
+        const vs = m ? this.verState(m) : null;
+        if (!vs || vs.idx === 0)
+            return;
+        this.verShowOld = !this.verShowOld;
+    }
     /** `< >`: the previous / next version */
     verStep(delta) {
         const m = this.baseModel();
@@ -591,7 +601,7 @@ export class App {
         // Markers only when the diff is of the text on screen
         const shownText = m.plan?.text ?? m.background ?? "";
         const marks = idx > 0 && !!diff && (idx !== last || vers[idx].plan === shownText);
-        return { tabs, idx, head, body, ins, note: idx !== last ? t(lang, "ver_showing", { n: vers[idx].n, last: vers[last].n }) : null, diff: marks ? diff : null };
+        return { tabs, idx, head, body, ins, note: idx !== last ? t(lang, "ver_showing", { n: vers[idx].n, last: vers[last].n }) : null, diff: marks ? diff : null, showOld: this.verShowOld };
     }
     draft(m) {
         let dr = this.drafts.get(m.id);
@@ -886,6 +896,9 @@ export class App {
             }
             case "ver":
                 this.verStep(a.delta);
+                return [];
+            case "ver-old":
+                this.verOldToggle();
                 return [];
             case "history-back": {
                 this.histDetail = null;

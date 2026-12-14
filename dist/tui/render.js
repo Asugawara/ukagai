@@ -387,10 +387,16 @@ function ownDiff(lines, newCount) {
     }
     return out;
 }
-/** A changed section's body: the unchanged lines as Markdown, the old line as `- text` in red, the new line as `+ text` in green */
+/**
+ * A changed section's body: the unchanged lines as Markdown, the new line as `+ text` in green.
+ * The old line (`- text` in red) is shown only when showOld is on. When it is off, the old lines are counted:
+ * the new line that replaced them gets a `[Before n]` tag, and old lines that were only deleted become one `− n lines removed` row
+ */
 function renderDiff(lines, width, opts) {
     const out = { lines: [], footnotes: [], wide: [] };
+    const { lang } = opts;
     let buf = [];
+    let pending = 0; // old (non-blank) lines not shown yet
     const flush = () => {
         if (buf.join("").trim()) {
             const r = renderMarkdownRich(buf.join("\n"), width, { ...opts, termsHeadings: TERMS_HEADINGS });
@@ -400,19 +406,37 @@ function renderDiff(lines, width, opts) {
         }
         buf = [];
     };
+    const gone = () => {
+        flush();
+        for (const x of wrap(`${DIM}${t(lang, pending === 1 ? "ver_gone_one" : "ver_gone", { n: pending })}${RESET}`, width)) {
+            out.lines.push(x);
+            out.wide.push(null);
+        }
+        pending = 0;
+    };
     for (const l of lines) {
         if (l.kind === "same") {
+            if (!opts.showOld && pending > 0)
+                gone();
             buf.push(l.text);
             continue;
         }
         if (!l.text.trim())
             continue;
+        if (l.kind === "del" && !opts.showOld) {
+            pending++;
+            continue;
+        }
         flush();
-        for (const x of wrap(l.kind === "del" ? `${RED}- ${l.text}${RESET}` : `${GREEN}+ ${l.text}${RESET}`, width)) {
+        const tag = !opts.showOld && pending > 0 ? `  ${DIM}[${t(lang, pending === 1 ? "ver_before_one" : "ver_before", { n: pending })}]${RESET}` : "";
+        pending = 0;
+        for (const x of wrap(l.kind === "del" ? `${RED}- ${l.text}${RESET}` : `${GREEN}+ ${l.text}${RESET}${tag}`, width)) {
             out.lines.push(x);
             out.wide.push(null);
         }
     }
+    if (pending > 0)
+        gone();
     flush();
     return out;
 }
@@ -451,11 +475,12 @@ function planLeft(v, m, w, lang, fullHint) {
     const add = (sec, md, width, indent, diff) => {
         if (!md.trim())
             return;
-        const key = `${diff ? "d" : ""}${sec}:${width}:${fullHint}:${lang}`;
+        const showOld = !!v.ver?.showOld;
+        const key = `${diff ? "d" : ""}${diff && showOld ? "o" : ""}${sec}:${width}:${fullHint}:${lang}`;
         let r = cache.get(key);
         if (!r) {
             richStats.renders++;
-            cache.set(key, (r = diff ? renderDiff(diff, width, { fullHint, lang, marks: tm }) : renderMarkdownRich(md, width, { fullHint, lang, marks: tm, termsHeadings: TERMS_HEADINGS })));
+            cache.set(key, (r = diff ? renderDiff(diff, width, { fullHint, lang, marks: tm, showOld }) : renderMarkdownRich(md, width, { fullHint, lang, marks: tm, termsHeadings: TERMS_HEADINGS })));
         }
         out.footnotes.push(...r.footnotes.map((x) => ({ ...x, row: x.row + out.lines.length })));
         out.lines.push(...r.lines.map((l, i) => (r.wide[i] ? l : indent + l)));
@@ -532,7 +557,7 @@ function planFlatMarked(v, m, w, lang, fullHint) {
         }
         const body = src.slice(e.at + 1, end);
         if (sec?.status === "changed" && sec.lines)
-            push(renderDiff(sec.lines.slice(sec.lines[0]?.kind === "same" ? 1 : 0), w, { fullHint, lang, marks: tm }), "");
+            push(renderDiff(sec.lines.slice(sec.lines[0]?.kind === "same" ? 1 : 0), w, { fullHint, lang, marks: tm, showOld: !!v.ver?.showOld }), "");
         else if (body.join("").trim())
             push(md(body.join("\n"), w), "");
     });
