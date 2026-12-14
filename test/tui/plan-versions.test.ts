@@ -66,13 +66,20 @@ test("two versions: the version line, the summary, the tags without a gutter bar
   const body = left(text);
   assert.ok(body.some((l) => /^▾ [☐☑] Goal \(\d+ lines\) \[Changed\]/.test(l)), body.join("\n"));
   assert.ok(body.some((l) => /^▸ ☐ Risks \(\d+ lines\) \[New\]/.test(l)));
-  assert.ok(body.some((l) => /^\s*- Retry the export on failure\.\s*$/.test(l)), "the old line");
-  assert.ok(body.some((l) => /\+ Retry the export on failure, with a cap\./.test(l)), "the new line");
+  assert.ok(!body.some((l) => /^\s*- Retry the export on failure\.\s*$/.test(l)), "the old line is folded by default");
+  assert.ok(body.some((l) => /\+ Retry the export on failure, with a cap\..*\[Before\]\s*$/.test(l)), "the new line ends with the Before tag");
   assert.ok(!body.some((l) => /\[(New|Changed)\]/.test(l) && /Steps|Notes/.test(l)), "unchanged sections carry no tag");
-  assert.match(raw, /\x1b\[31m- Retry the export on failure\./, "the old line is red");
+  assert.ok(!raw.includes("\x1b[31m- Retry the export on failure."), "no old line in red while folded");
   assert.match(raw, /\x1b\[32m\+ Retry the export on failure, with a cap\./, "the new line is green");
   assert.ok(!raw.includes("▎"), "no gutter bar in the frame");
   assert.match(text.split("\n").at(-1)!, /< > version/);
+  // d shows the old line in red; d again folds it
+  press(app, ch("d"));
+  const open = draw(app);
+  assert.ok(left(open.text).some((l) => /^\s*- Retry the export on failure\.\s*$/.test(l)), "d shows the old line");
+  assert.match(open.raw, /\x1b\[31m- Retry the export on failure\./, "the old line is red");
+  press(app, ch("d"));
+  assert.ok(!left(draw(app).text).some((l) => /^\s*- Retry the export on failure\.\s*$/.test(l)), "d again folds it");
 });
 
 test("< shows v1 with the note and no tags (the removed section is visible), > comes back; both languages", async () => {
@@ -115,8 +122,22 @@ test("a short plan (no folding) is marked too", async () => {
   const body = left(text);
   assert.ok(body.some((l) => /^A \[Changed\]/.test(l)), body.join("\n"));
   assert.ok(body.some((l) => /^C \[New\]/.test(l)));
-  assert.ok(body.some((l) => /- old line/.test(l)) && body.some((l) => /\+ new line/.test(l)));
-  assert.match(raw, /\x1b\[31m- old line/);
+  assert.ok(!body.some((l) => /- old line/.test(l)), "the old line is folded by default");
+  assert.ok(body.some((l) => /\+ new line.*\[Before\]/.test(l)), "the new line ends with the Before tag");
+  press(app, ch("d"));
+  const open = draw(app);
+  assert.ok(left(open.text).some((l) => /- old line/.test(l)), "d shows the old line");
+  assert.match(open.raw, /\x1b\[31m- old line/);
+});
+
+test("a deleted line shows a removed placeholder until d opens it", async () => {
+  const S1 = "## A\n\nkeep 1\n\ngone line\n\nkeep 2\n\n## B\n\nkept\n";
+  const S2 = "## A\n\nkeep 1\n\nkeep 2\n\n## B\n\nkept\n";
+  const { app } = await setup(S2, versions([S1, S2], [{ text: "go" }, null]));
+  assert.ok(draw(app).text.includes("− 1 line removed"), "the placeholder counts the removed line");
+  assert.ok(!draw(app).text.includes("gone line"), "the removed line is folded");
+  press(app, ch("d"));
+  assert.ok(draw(app).text.includes("gone line"), "d shows the removed line");
 });
 
 test("one version, a failed fetch and no session: no version UI, and < > do nothing", async () => {

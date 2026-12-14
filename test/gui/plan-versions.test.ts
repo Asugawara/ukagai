@@ -134,10 +134,14 @@ async function seed(sid: string, tool: string, plan: string): Promise<{ id: stri
 }
 const tabs = () => ev<string[]>(`JSON.stringify([...document.querySelectorAll("#background .ver-tab")].map(b => b.textContent))`);
 const sel = () => String(ev(`document.querySelector("#background .ver-tab.sel")?.dataset.n ?? ""`));
-const sum = () => ev<string>(`document.querySelector("#background .ver-sum")?.textContent ?? ""`);
+// The summary line without the "Show all before" button
+const sum = () => ev<string>(`(() => { const s = document.querySelector("#background .ver-sum"); if (!s) return ""; const c = s.cloneNode(true); c.querySelectorAll(".ver-oldall").forEach((b) => b.remove()); return c.textContent; })()`);
 const note = () => ev<string>(`document.querySelector("#background .ver-note")?.textContent ?? ""`);
 const badges = () => ev<string[]>(`JSON.stringify([...document.querySelectorAll("#background .ver-badge")].map(b => b.closest(".ver-added, .ver-changed").classList.contains("ver-added") ? "added:" + b.textContent : "changed:" + b.textContent))`);
 const heading = () => ev<string>(`document.querySelector("#head .v2-title")?.textContent ?? ""`);
+// The text of the changed line without its Before button
+const chgText = () => ev<string>(`(() => { const c = document.querySelector("#background .ver-chg").cloneNode(true); c.querySelectorAll(".ver-oldbtn").forEach((b) => b.remove()); return c.textContent; })()`);
+const oldDisplay = () => ev<string>(`getComputedStyle(document.querySelector("#background .ver-old")).display`);
 
 gui("two versions: tabs, the summary line, badges, the struck old line and the highlighted new one; < shows v1 with the note, > comes back", async () => {
   const d1 = await seed("s-v", "1", V1);
@@ -150,14 +154,30 @@ gui("two versions: tabs, the summary line, badges, the struck old line and the h
   assert.equal(sum(), "v1 → v2: 1 section added · 1 changed · 1 removed · Instruction: cap the retries");
   assert.deepEqual(await badges(), ["changed:Changed", "added:New"]);
   assert.equal(ev(`document.querySelectorAll("#background .ver-chg").length`), 1);
-  assert.equal(ev(`document.querySelector("#background .ver-chg").textContent`), "Retry the export on failure, with a cap.");
+  assert.equal(await chgText(), "Retry the export on failure, with a cap.");
   assert.equal(ev(`document.querySelector("#background .ver-chg").previousElementSibling.classList.contains("ver-old")`), true);
   assert.equal(ev(`getComputedStyle(document.querySelector("#background .ver-old s")).textDecorationLine`), "line-through");
   assert.equal(ev(`document.querySelector("#background .ver-old").textContent.replace(/^−/, "")`), "Retry the export on failure.");
   assert.equal(ev(`document.querySelector("#background details.ver-changed").open && document.querySelector("#background details.ver-added").open`), true, "new and changed sections start open");
   assert.equal(ev(`!!document.querySelector("#background details.plan-sec:not(.ver-added):not(.ver-changed) .ver-chg")`), false, "unchanged sections carry no marker");
   assert.equal(ev(`[...document.querySelectorAll("#background details.ver-added, #background details.ver-changed")].every((d) => parseFloat(getComputedStyle(d).borderLeftWidth) === 0 && !!d.querySelector(".ver-badge"))`), true, "new / changed sections have no left bar and keep their badge");
-  assert.equal(ev(`document.querySelector("#foot .vh:not([hidden])")?.textContent`), "< > Version · ");
+  assert.equal(ev(`document.querySelector("#foot .vh:not([hidden])")?.textContent`), "< > Version · d Before · ");
+  // The old line is folded by default; its Before button opens it in place
+  assert.equal(oldDisplay(), "none");
+  assert.equal(ev(`document.querySelector("#background .ver-chg .ver-oldbtn").textContent`), "Before");
+  ev(`document.querySelector("#background .ver-chg .ver-oldbtn").click(), "ok"`);
+  assert.equal(oldDisplay(), "block");
+  ev(`document.querySelector("#background .ver-chg .ver-oldbtn").click(), "ok"`);
+  assert.equal(oldDisplay(), "none");
+  // d shows every old line and the choice survives a reopen; d again folds them and forgets it
+  key("d");
+  await waitFor("d shows all", `getComputedStyle(document.querySelector("#background .ver-old")).display === "block"`);
+  assert.equal(ev(`document.querySelector("#background .ver-oldall").getAttribute("aria-pressed")`), true);
+  await reopen("document.querySelector('#background .ver-tab')");
+  assert.equal(ev(`document.querySelector("#background .ver-oldall")?.getAttribute("aria-pressed")`), true, "the choice is kept on reopen");
+  key("d");
+  await waitFor("d folds all", `getComputedStyle(document.querySelector("#background .ver-old")).display === "none"`);
+  assert.notEqual(ev(`localStorage.getItem("ukagai.verShowOld")`), "1");
   key("<");
   await waitFor("v1 shown", `document.querySelector("#background .ver-tab.sel")?.dataset.n === "1"`);
   assert.equal(sum(), "v1: first version");
@@ -178,6 +198,7 @@ gui("two versions: tabs, the summary line, badges, the struck old line and the h
   key(">");
   await waitFor("v2 in ja", `document.querySelector("#background .ver-sum")?.textContent.startsWith("v1 → v2")`);
   assert.equal(sum(), "v1 → v2: 1 節追加 · 1 節変更 · 1 節削除 · 指示: cap the retries");
+  assert.equal(ev(`document.querySelector("#background .ver-oldbtn").textContent`), "変更前");
   ev(`document.documentElement.dataset.lang = "en", "ok"`);
   key(">");
   await waitFor("v2 in en", `document.querySelector("#background .ver-tab.sel")?.dataset.n === "2"`);
@@ -254,6 +275,24 @@ gui("a plan file card: the snapshot taken by Instruct becomes v1, the file now i
   rmSync(join(home, ".claude", "plans", "pv-fox.md"), { force: true });
 });
 
+gui("a deleted line shows a removed placeholder that opens the old line in place", async () => {
+  const S1 = "## A\n\nkeep 1\n\ngone line\n\nkeep 2\n\n## B\n\nkept\n";
+  const S2 = "## A\n\nkeep 1\n\nkeep 2\n\n## B\n\nkept\n";
+  const d1 = await seed("s-gone", "1", S1);
+  await api(`/api/decisions/${d1.id}/answer`, { instruct: true, text: "go" });
+  await sleep(20);
+  await seed("s-gone", "2", S2);
+  await reopen("document.querySelector('#background .ver-tab')");
+  await waitFor("placeholder", `document.querySelector("#background .ver-gone")`);
+  assert.equal(ev(`document.querySelectorAll("#background .ver-gone").length`), 1);
+  assert.equal(ev(`document.querySelector("#background .ver-gone button").textContent`), "− 1 line removed");
+  assert.equal(oldDisplay(), "none");
+  assert.equal(ev(`document.querySelector("#background .ver-old").textContent.replace(/^−/, "")`), "gone line");
+  ev(`document.querySelector("#background .ver-gone button").click(), "ok"`);
+  assert.equal(oldDisplay(), "block");
+  assert.equal(ev(`document.querySelector("#background .ver-gone button").getAttribute("aria-expanded")`), true);
+});
+
 gui("a short plan (no folding) is marked too", async () => {
   const S1 = "## A\n\nold line\n\n## B\n\nkept\n";
   const S2 = "## A\n\nnew line\n\n## B\n\nkept\n\n## C\n\nadded\n";
@@ -264,6 +303,6 @@ gui("a short plan (no folding) is marked too", async () => {
   await reopen("document.querySelector('#background .ver-tab')");
   await waitFor("marks", `document.querySelector("#background .ver-badge")`);
   assert.deepEqual(await badges(), ["changed:Changed", "added:New"]);
-  assert.equal(ev(`document.querySelector("#background .ver-chg").textContent`), "new line");
+  assert.equal(await chgText(), "new line");
   assert.equal(ev(`document.querySelector("#background .ver-old").textContent.replace(/^−/, "")`), "old line");
 });

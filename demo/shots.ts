@@ -102,7 +102,7 @@ const stepsTarget = `(() => { const b = document.querySelector("#background");
   return Math.min(Math.round(want), b.scrollHeight - b.clientHeight); })()`;
 
 const STEPS_ANCHOR: Anchor = {
-  parts: [{ els: `${SEL.steps}.flatMap(d => [d.querySelector("summary"), ...d.querySelectorAll("pre.diff, .ver-old, code.hljs")])` }],
+  parts: [{ els: `${SEL.steps}.flatMap(d => [d.querySelector("summary"), ...d.querySelectorAll("pre.diff, .ver-chg, code.hljs")])` }],
   inScroll: true,
 };
 

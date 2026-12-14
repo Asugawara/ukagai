@@ -701,6 +701,18 @@ html:has(> body.settings-page) { scrollbar-gutter: stable; }
 .md .ver-old { color: var(--fg); font-size: 0.95em; }
 .md .ver-old s { text-decoration: line-through; text-decoration-thickness: 1px; }
 .md .ver-old::before { content: "−"; margin-right: 6px; font-weight: 700; }
+/* Old lines are folded by default; the Before button / removed marker opens them in place, `d` opens all */
+.md .ver-old { display: none; }
+.md .ver-old.open, .ver-showold .md .ver-old { display: block; }
+.ver-showold .md .ver-gone { display: none; }
+.md .ver-oldbtn { font: inherit; font-size: 11px; line-height: 16px; padding: 0 5px; margin-left: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); cursor: pointer; vertical-align: 1px; }
+.md .ver-oldbtn.on, .ver-showold .md .ver-oldbtn { background: var(--fg); color: var(--panel); border-color: var(--fg); }
+.md .ver-gone { margin: 2px 0 6px; }
+.md .ver-gone button { font: inherit; font-size: 11px; line-height: 16px; padding: 0 6px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; }
+.md .ver-gone button.on { border-style: solid; }
+.ver-oldall { margin-left: auto; font: inherit; font-size: 12px; line-height: 22px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+.ver-oldall[aria-pressed="true"] { background: var(--fg); color: var(--panel); border-color: var(--fg); }
+.ver-oldall kbd { font-family: ui-monospace, monospace; font-size: 11px; }
 
 /* Skill pane (Settings): file line, tabs, editor / preview / diff, actions */
 .set-badge { font-size: 11px; font-weight: 600; color: var(--fg); border: 1px solid var(--yellow); background: var(--yellow-bg); border-radius: 999px; padding: 0 8px; line-height: 20px; }

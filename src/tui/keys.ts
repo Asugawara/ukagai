@@ -197,7 +197,9 @@ export type Action =
   /** A plan file on its own (no decision): Esc = Done reading */
   | { type: "plan-done" }
   /** `<` / `>` on a plan: the previous / next version (a plan that was rewritten after an instruction) */
-  | { type: "ver"; delta: -1 | 1 };
+  | { type: "ver"; delta: -1 | 1 }
+  /** `d` on a plan: show or hide the old lines of a version's diff */
+  | { type: "ver-old" };
 
 export interface KeyContext {
   mode: Mode;
@@ -313,6 +315,7 @@ export function interpret(key: Key, ctx: KeyContext): { action: Action | null; l
   if (ch === "a" && ctx.kind !== "checkpoint" && !ctx.histDetail && !ctx.full) return done({ type: "aside" });
   if (ctx.histDetail && key.name === "esc") return done({ type: "history-back" });
   if (ctx.kind === "plan" && !ctx.full && (ch === "<" || ch === ">")) return done({ type: "ver", delta: ch === ">" ? 1 : -1 });
+  if (ctx.kind === "plan" && !ctx.full && ch === "d") return done({ type: "ver-old" });
   if (ctx.planOnly && !ctx.full && key.name === "esc") return done({ type: "plan-done" });
   const goLeft = key.name === "left" || ch === "h";
   const goRight = key.name === "right" || ch === "l";

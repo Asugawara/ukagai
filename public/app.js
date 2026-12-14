@@ -1340,7 +1340,7 @@ const itemIds = () => [...pendingList().map((d) => d.id), ...queuedPlans().map((
 const drawerIds = () => [...pendingList().map((d) => d.id), ...newPlans().map((p) => PLAN_ID + p.name)];
 const verOf = (d) => !!verView(d);
 // The `< > Version` hint: always in the hint line, shown only when the plan has versions (they may arrive after the hint was drawn)
-const verHint = (d) => el("span", { class: "vh", hidden: !verOf(d), text: `< > ${t("hint_versions")} · ` });
+const verHint = (d) => el("span", { class: "vh", hidden: !verOf(d), text: `< > ${t("hint_versions")} · d ${t("hint_ver_old")} · ` });
 const planPd = (data) => ({ id: PLAN_ID + data.name, kind: "approve_plan", readonly: true, status: "pending", title: data.title, mtime: data.mtime, request: { plan: data.markdown, planFilePath: data.name }, session_id: data.session_id });
 const shownPlanPd = () => (isPlanId(shownId) && planData.has(planNameOf(shownId)) ? planPd(planData.get(planNameOf(shownId))) : null);
 const ageText = (iso) => t("history_ago", { t: elapsed(iso) });
@@ -2634,7 +2634,7 @@ const COMMENTS_MAX = 30;
 const INSTRUCTION_BUDGET = 4000; // the server's limit on the text it composes (existing text + comment block)
 const CMT_PREFIX = "ukagai.comments.";
 const CMT_TTL_MS = 7 * 24 * 3600 * 1000;
-const CMT_SKIP = "button, svg, script, style, textarea, input, select, .cmt-layer, .ver-bar, .ps-mark, .ps-upd, .ps-meta, .plan-crumb, .md-peek";
+const CMT_SKIP = "button, svg, script, style, textarea, input, select, .cmt-layer, .ver-bar, .ver-oldbtn, .ver-gone, .ver-oldall, .ps-mark, .ps-upd, .ps-meta, .plan-crumb, .md-peek";
 const CMT_BLOCK = "p, li, h1, h2, h3, h4, h5, h6, td, th, tr, pre, summary, blockquote, div, dt, dd, figcaption";
 const CMT_HEAD = "h1, h2, h3, h4, h5, h6, details.plan-sec > summary, details.plan-sub > summary";
 
@@ -2798,7 +2798,7 @@ function rangeOfSpan(idx, s, e) {
 const headLevel = (h) => /^H(\d)$/.exec(h.tagName)?.[1] * 1 || (h.parentElement.classList.contains("plan-sub") ? 3 : 2);
 const headText = (h) => {
   const copy = (h.querySelector(":scope > .ps-title") ?? h).cloneNode(true);
-  for (const b of copy.querySelectorAll(".ver-badge")) b.remove(); // the New / Changed badge of a revised plan is not part of the heading
+  for (const b of copy.querySelectorAll(".ver-badge, .ver-oldbtn, .ver-gone, .ver-old")) b.remove(); // the New / Changed badge and the fold controls of a revised plan are not part of the heading
   return clip((copy.textContent ?? "").replaceAll("⁠", "").replace(/\s+/g, " ").trim(), 120);
 };
 // The headings above `node` (outermost first, at most 6). For a plan the bold step title that starts the node's list item / paragraph comes last
@@ -4657,6 +4657,22 @@ function refreshLeft(keepScroll) {
   p?.then?.(refreshWide);
   settleComments(p, d);
 }
+// "Show all before" (`d`): folded old lines of every revision are shown; the choice is remembered in localStorage
+let verShowOld = (() => { try { return localStorage.getItem("ukagai.verShowOld") === "1"; } catch { return false; } })();
+function applyVerShowOld() {
+  $("background").classList.toggle("ver-showold", verShowOld);
+  for (const b of document.querySelectorAll(".ver-oldall")) b.setAttribute("aria-pressed", String(verShowOld));
+}
+applyVerShowOld();
+// true when the plan has an earlier version to show (the key is consumed)
+function verOldToggle(d) {
+  const view = verView(d);
+  if (!view || view.idx === 0) return false;
+  verShowOld = !verShowOld;
+  try { localStorage.setItem("ukagai.verShowOld", verShowOld ? "1" : "0"); } catch { /* storage may be unavailable */ }
+  applyVerShowOld();
+  return true;
+}
 // `<` / `>`: the previous / next version. true when the plan has versions (the key is consumed)
 function verStep(d, step) {
   const view = verView(d);
@@ -4686,6 +4702,8 @@ function verBar(d, view) {
       sum.append(" · ", el("b", { text: t(ins.kind === "reject" ? "ver_rejection" : "ver_instruction") }));
       if (ins.text.trim()) sum.append(" ", el("span", { class: "ver-ins", title: ins.text, text: ins.text }));
     }
+    const on = verShowOld;
+    sum.append(el("button", { type: "button", class: "ver-oldall", "aria-pressed": String(on), onclick: () => verOldToggle(shownPlanItem()) }, t("ver_show_old"), " ", el("kbd", { text: "d" })));
   }
   const bar = el("div", { class: "ver-bar" }, tabs, sum);
   if (idx !== last) bar.append(el("div", { class: "ver-note", text: t("ver_showing", { n: vs[idx].n, last: vs[last].n }) }));
@@ -4710,7 +4728,7 @@ function openChanged(d, view) {
 const VER_LIST_MARK = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/;
 // Highlight the changed lines of one section: the new line gets a tint, the line it replaced is shown struck through above it
 function markLines(root, lines) {
-  const own = (e) => { const c = e.cloneNode(true); c.querySelectorAll("ul, ol, .ver-old").forEach((x) => x.remove()); return plainMd(c.textContent ?? ""); };
+  const own = (e) => { const c = e.cloneNode(true); c.querySelectorAll("ul, ol, .ver-old, .ver-oldbtn, .ver-gone").forEach((x) => x.remove()); return plainMd(c.textContent ?? ""); };
   const els = [...root.querySelectorAll("li, p, h3, h4, h5, h6, td, th")].map((e) => ({ e, text: own(e) }));
   let p = 0;
   let dels = [];
@@ -4723,9 +4741,29 @@ function markLines(root, lines) {
     if (k < 0) { if (ln.kind === "add") dels = []; continue; }
     const target = els[k].e;
     if (ln.kind === "add") target.classList.add("ver-chg");
-    for (const old of dels) {
-      const row = el("div", { class: "ver-old" }, el("s", { text: old }));
+    const rows = dels.map((old) => el("div", { class: "ver-old" }, el("s", { text: old })));
+    for (const row of rows) {
       if (target.tagName === "LI") target.prepend(row); else target.before(row);
+    }
+    // The old rows stay folded (CSS); a button opens them in place
+    if (rows.length) {
+      const toggle = (btn) => (ev) => {
+        ev.stopPropagation();
+        const open = !rows[0].classList.contains("open");
+        for (const row of rows) row.classList.toggle("open", open);
+        btn.setAttribute("aria-expanded", String(open));
+        btn.classList.toggle("on", open);
+      };
+      if (ln.kind === "add") {
+        const btn = el("button", { type: "button", class: "ver-oldbtn", "aria-expanded": "false", text: count("ver_before", rows.length) });
+        btn.addEventListener("click", toggle(btn));
+        target.append(btn);
+      } else {
+        const btn = el("button", { type: "button", "aria-expanded": "false", text: count("ver_gone", rows.length) });
+        btn.addEventListener("click", toggle(btn));
+        const wrap = el("div", { class: "ver-gone" }, btn);
+        rows[0].before(wrap);
+      }
     }
     dels = [];
     p = k + 1;
@@ -5141,6 +5179,7 @@ document.addEventListener("keydown", (ev) => {
   if (!typing && (key === "[" || key === "]")) { ev.preventDefault(); cycle(key === "]" ? 1 : -1); return; }
   // < / > : the previous / next version of a plan that was rewritten after an instruction
   if (!typing && (key === "<" || key === ">") && verStep(shownPlanItem(), key === ">" ? 1 : -1)) { ev.preventDefault(); return; }
+  if (!typing && key === "d" && verOldToggle(shownPlanItem())) { ev.preventDefault(); return; }
   if (isPlanId(shownId)) { planViewKey(ev); return; }
   if (shownId == null) return;
   if (!typing && key === "s") {
