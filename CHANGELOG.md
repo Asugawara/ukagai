@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/Asugawara/ukagai/compare/v0.17.0...v0.18.0) (2026-12-14)
+
+
+### Features
+
+* fold the struck old lines of a plan revision by default ([4c63ec7](https://github.com/Asugawara/ukagai/commit/4c63ec74a1795780d4ae440f5d5129627831e96e))
+
 ## [0.17.0](https://github.com/Asugawara/ukagai/compare/v0.16.0...v0.17.0) (2026-12-09)
 
 
